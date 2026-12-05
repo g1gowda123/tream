@@ -321,6 +321,8 @@ class PlayerRunner:
             self.player_binary,
             "--ytdl=no",
             "--cache=yes",
+            "--cache-pause-initial=yes",
+            "--cache-pause-wait=3",
             f"--demuxer-max-bytes={self.buffer_bytes}",
             f"--demuxer-max-back-bytes={self.buffer_bytes}",
             f"--input-ipc-server={ipc_target}",

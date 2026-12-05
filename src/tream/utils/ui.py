@@ -435,7 +435,7 @@ def _interactive_menu(
         hint = " (↑/↓ move, space toggle, a all, enter confirm)" if multi else ""
         header_text = _clip_line(f"{prompt}{hint}", max_cols - 2)
         if color:
-            lines.append(f"\x1b[36m?\x1b[0m \x1b[1m{header_text}\x1b[0m")
+            lines.append(f"\x1b[1;32m?\x1b[0m \x1b[1m{header_text}\x1b[0m")
         else:
             lines.append(f"? {header_text}")
 
@@ -451,7 +451,7 @@ def _interactive_menu(
             label = _clip_line(raw_label, max_cols - 2)
             if is_cur:
                 if color:
-                    lines.append(f"\x1b[1;36m❯\x1b[0m \x1b[1m{label}\x1b[0m")
+                    lines.append(f"\x1b[1;32m❯ {label}\x1b[0m")
                 else:
                     lines.append(f"> {label}")
             else:

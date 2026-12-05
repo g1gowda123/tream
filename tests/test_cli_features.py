@@ -833,6 +833,8 @@ def test_mpv_does_not_set_giant_stream_buffer_size(monkeypatch):
     runner.play("http://127.0.0.1:8090/stream/movie.mkv")
 
     assert any(arg.startswith("--demuxer-max-bytes=") for arg in captured_cmd)
+    assert "--cache-pause-initial=yes" in captured_cmd
+    assert "--cache-pause-wait=3" in captured_cmd
     assert not any(arg.startswith("--stream-buffer-size=") for arg in captured_cmd)
 
 
@@ -857,7 +859,7 @@ def test_torrserver_configure_settings_defaults_and_client_reuse(monkeypatch):
         def post(self, url, json=None, **kwargs):
             posted.append({"url": url, "json": json})
             if isinstance(json, dict) and json.get("action") == "get":
-                return _Resp({"RetrackersMode": 1, "EnableLPD": True, "CacheSize": 67108864})
+                return _Resp({"RetrackersMode": 0, "DefaultTrackers": "", "EnableLPD": False, "CacheSize": 67108864})
             return _Resp({})
 
         def close(self):
@@ -876,7 +878,8 @@ def test_torrserver_configure_settings_defaults_and_client_reuse(monkeypatch):
     assert sets["PreloadCache"] == 0
     assert sets["ResponsiveMode"] is True
     assert sets["CacheSize"] == 128 * 1024 * 1024
-    assert sets["RetrackersMode"] == 1  # existing TorrServer defaults preserved
+    assert sets["RetrackersMode"] == 1  # healed when zeroed by older tream release
+    assert sets["DefaultTrackers"]
     assert sets["EnableLPD"] is True
     assert len(posted) == 3
     assert fake_http.is_closed is True

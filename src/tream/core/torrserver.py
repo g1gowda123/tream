@@ -195,6 +195,18 @@ def stop_torrserver() -> bool:
     return True
 
 
+_DEFAULT_TORRSERVER_TRACKERS = "\n".join(
+    [
+        "udp://tracker.opentrackr.org:1337/announce",
+        "udp://open.stealth.si:80/announce",
+        "udp://tracker.torrent.eu.org:451/announce",
+        "udp://open.demonii.com:1337/announce",
+        "udp://exodus.desync.com:6969/announce",
+        "udp://explodie.org:6969/announce",
+    ]
+)
+
+
 class TorrServerClient:
     """Client for interacting with TorrServer REST API."""
 
@@ -251,7 +263,21 @@ class TorrServerClient:
             except Exception:
                 pass
 
-            payload = {"action": "set", "sets": {**current, **overrides}}
+            merged = {**current, **overrides}
+            # Heal peer-discovery fields if an older tream release zeroed them in TorrServer's DB
+            if not merged.get("RetrackersMode"):
+                merged["RetrackersMode"] = 1
+            if not merged.get("DefaultTrackers"):
+                merged["DefaultTrackers"] = _DEFAULT_TORRSERVER_TRACKERS
+            if not merged.get("TorrentDisconnectTimeout"):
+                merged["TorrentDisconnectTimeout"] = 30
+            merged["EnableLPD"] = True
+            merged["DisableTCP"] = False
+            merged["DisableUTP"] = False
+            merged["DisablePEX"] = False
+            merged["DisableUpload"] = False
+
+            payload = {"action": "set", "sets": merged}
             resp = http.post(url, json=payload)
             return resp.status_code == 200
         except Exception as err:
