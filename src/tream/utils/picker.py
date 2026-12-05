@@ -1,8 +1,7 @@
 import math
 import re
 import sys
-import questionary
-from rich.table import Table
+from typing import Any
 from tream.providers.base import SearchResult
 from tream.utils.logging import get_console, status
 
@@ -53,6 +52,8 @@ def _format_result_label(r: SearchResult, index: int) -> str:
 
 def print_results_table(query: str, results: list[SearchResult]) -> None:
     """Print a clean, script-friendly table of search results (no prompts)."""
+    from rich.table import Table
+
     console = get_console()
     if not results:
         status(f"no results found for \"{query}\"")
@@ -111,6 +112,8 @@ def interactive_pick_result(
         )
         return None
 
+    import questionary
+
     found_qualities = sorted(
         {r.quality.upper() for r in results if r.quality and r.quality.upper() != "UNKNOWN"},
         key=quality_rank,
@@ -148,7 +151,7 @@ def interactive_pick_result(
             f"Resolution: [{filter_display}] | Sort: [{SORT_MODES[sort_mode]}][/dim]\n"
         )
 
-        choices: list[questionary.Choice] = []
+        choices: list[Any] = []
         for i, r in enumerate(current_page_items, start=start_idx + 1):
             choices.append(questionary.Choice(title=_format_result_label(r, i), value=r))
 

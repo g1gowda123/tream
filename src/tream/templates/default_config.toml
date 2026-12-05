@@ -5,10 +5,11 @@ torrserver_binary = "torrserver"
 
 [playback]
 buffer = "256M"
-preload_cache = 10
+preload_cache = 0
 connections_limit = 800
 enable_dht = true
 prewarm = true
+responsive_mode = true
 
 [search]
 providers = ["yts", "apibay", "nyaa"]

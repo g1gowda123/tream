@@ -1,25 +1,21 @@
 import asyncio
+import importlib
 import re
 from typing import Any
 from tream.core.config import load_config
-from tream.providers.apibay import ApibayProvider
 from tream.providers.base import SearchProvider, SearchResult
-from tream.providers.nyaa import NyaaProvider
-from tream.providers.torznab import TorznabProvider
-from tream.providers.x1337 import X1337Provider
-from tream.providers.yts import YTSProvider
 from tream.utils.fuzzy import fuzzy_score
 from tream.utils.logging import get_logger
 
-PROVIDER_REGISTRY: dict[str, type[SearchProvider]] = {
-    "yts": YTSProvider,
-    "apibay": ApibayProvider,
-    "1337x": X1337Provider,
-    "nyaa": NyaaProvider,
-    "torznab": TorznabProvider,
+_PROVIDER_SPECS: dict[str, tuple[str, str]] = {
+    "yts": ("tream.providers.yts", "YTSProvider"),
+    "apibay": ("tream.providers.apibay", "ApibayProvider"),
+    "1337x": ("tream.providers.x1337", "X1337Provider"),
+    "nyaa": ("tream.providers.nyaa", "NyaaProvider"),
+    "torznab": ("tream.providers.torznab", "TorznabProvider"),
 }
 
-PROVIDER_NAMES: list[str] = sorted(PROVIDER_REGISTRY.keys())
+PROVIDER_NAMES: list[str] = sorted(_PROVIDER_SPECS.keys())
 
 _SEASON_RE = re.compile(
     r"(?:\bseason\s*([0-9]{1,2})\b|\bs([0-9]{1,2})(?:e[0-9]{1,3}\b|\b)|\b([0-9]{1,2})(?:nd|rd|th|st)\s*season\b)",
@@ -61,18 +57,21 @@ def _check_season_mismatch(query: str, title: str) -> bool:
 
 
 def create_provider(name: str, config: dict[str, Any]) -> SearchProvider | None:
-    cls = PROVIDER_REGISTRY.get(name.lower())
-    if not cls:
+    spec = _PROVIDER_SPECS.get(name.lower())
+    if not spec:
         return None
 
+    module_path, class_name = spec
     if name.lower() == "torznab":
         torznab_cfg = config.get("torznab", {})
         url = torznab_cfg.get("url", "")
         key = torznab_cfg.get("api_key", "")
         if not url:
             return None
-        return TorznabProvider(api_url=url, api_key=key)
+        cls = getattr(importlib.import_module(module_path), class_name)
+        return cls(api_url=url, api_key=key)
 
+    cls = getattr(importlib.import_module(module_path), class_name)
     return cls()
 
 
@@ -103,7 +102,7 @@ def get_enabled_providers(
 
 def unknown_provider_names(names: list[str]) -> list[str]:
     """Return the subset of provider names that are not registered."""
-    return [n for n in names if n.lower() not in PROVIDER_REGISTRY]
+    return [n for n in names if n.lower() not in _PROVIDER_SPECS]
 
 
 async def search_all(

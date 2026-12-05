@@ -2,8 +2,6 @@ from datetime import datetime
 import json
 import sys
 from typing import Any
-import questionary
-from rich.table import Table
 from tream.core.config import get_history_path
 from tream.utils.logging import get_console, status
 
@@ -103,6 +101,8 @@ def _entry_label(item: dict[str, Any]) -> str:
 
 def print_history_table(history: list[dict[str, Any]]) -> None:
     """Print watch history as a table for non-interactive usage."""
+    from rich.table import Table
+
     console = get_console()
     table = Table(title="tream :: watch history", title_style="bold cyan", header_style="bold")
     table.add_column("#", justify="right", style="dim")
@@ -140,7 +140,9 @@ def run_history(
         status("no interactive terminal; run in a terminal to resume an entry")
         return 0
 
-    choices: list[questionary.Choice] = [
+    import questionary
+
+    choices: list[Any] = [
         questionary.Choice(title=_entry_label(item), value=item) for item in history
     ]
     choices.append(questionary.Choice(title="[Cancel]", value=None))

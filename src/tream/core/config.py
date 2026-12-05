@@ -58,10 +58,11 @@ def get_default_config_content() -> str:
             'torrserver_binary = "torrserver"\n\n'
             "[playback]\n"
             'buffer = "256M"\n'
-            "preload_cache = 10\n"
+            "preload_cache = 0\n"
             "connections_limit = 800\n"
             "enable_dht = true\n"
-            "prewarm = true\n\n"
+            "prewarm = true\n"
+            "responsive_mode = true\n\n"
             "[search]\n"
             'providers = ["yts", "apibay", "nyaa"]\n'
             "max_results = 20\n"

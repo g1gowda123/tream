@@ -1,13 +1,11 @@
 import json
 import os
 from pathlib import Path
-import platformdirs
 import subprocess
 import sys
 import tomllib
 from typing import Any
 import typer
-from rich.table import Table
 from tream.core.config import (
     get_config_path,
     get_data_dir,
@@ -17,7 +15,6 @@ from tream.core.config import (
     load_config,
     save_config,
 )
-from tream.core.search import PROVIDER_NAMES, unknown_provider_names
 from tream.utils.cache import parse_buffer_size
 from tream.utils.logging import get_console, status
 
@@ -69,6 +66,8 @@ def validate_key(key: str, value: Any) -> str | None:
         if not isinstance(value, str) or not value.strip():
             return "player must be a non-empty executable name or path"
     elif key == "search.providers":
+        from tream.core.search import PROVIDER_NAMES, unknown_provider_names
+
         if not isinstance(value, list) or not value:
             return "providers must be a non-empty list, e.g. [yts, apibay, nyaa]"
         unknown = unknown_provider_names([str(v) for v in value])
@@ -80,10 +79,21 @@ def validate_key(key: str, value: Any) -> str | None:
     elif key == "search.min_seeders":
         if not _is_int(value) or value < 0:
             return "min_seeders must be a non-negative integer"
-    elif key in ("playback.preload_cache", "playback.connections_limit"):
+    elif key == "playback.preload_cache":
+        if not _is_int(value) or not (0 <= value <= 100):
+            return "preload_cache must be an integer between 0 and 100 (percent of buffer)"
+    elif key == "playback.connections_limit":
         if not _is_int(value) or value < 1:
-            return f"{key.split('.')[-1]} must be a positive integer"
-    elif key in ("playback.enable_dht", "playback.prewarm", "search.fuzzy", "series.auto_group", "series.resume", "subtitles.enabled"):
+            return "connections_limit must be a positive integer"
+    elif key in (
+        "playback.enable_dht",
+        "playback.prewarm",
+        "playback.responsive_mode",
+        "search.fuzzy",
+        "series.auto_group",
+        "series.resume",
+        "subtitles.enabled",
+    ):
         if not isinstance(value, bool):
             return "value must be true or false"
     return None
@@ -165,6 +175,8 @@ def config_show(
         print(json.dumps(cfg, indent=2, sort_keys=True))
         return
 
+    from rich.table import Table
+
     table = Table(title="tream :: effective configuration", title_style="bold cyan", header_style="bold")
     table.add_column("Key", style="cyan", no_wrap=True)
     table.add_column("Value")
@@ -183,6 +195,8 @@ def config_show(
 @config_app.command("path")
 def config_paths() -> None:
     """Print all tream file and directory locations."""
+    import platformdirs
+
     log_dir = Path(platformdirs.user_cache_dir("tream")) / "logs"
     rows = [
         ("config file", get_config_path()),

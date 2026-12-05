@@ -7,10 +7,9 @@ DEFAULT_TRACKERS: list[str] = [
     "udp://tracker.opentrackr.org:1337/announce",
     "udp://open.stealth.si:80/announce",
     "udp://tracker.torrent.eu.org:451/announce",
-    "udp://tracker.bittor.pw:1337/announce",
-    "udp://public.popcorn-tracker.org:6969/announce",
+    "udp://open.demonii.com:1337/announce",
+    "udp://exodus.desync.com:6969/announce",
     "udp://explodie.org:6969/announce",
-    "http://tracker.openbittorrent.com:80/announce",
 ]
 
 _HEX_40_RE = re.compile(r"^[0-9a-fA-F]{40}$")

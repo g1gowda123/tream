@@ -4,15 +4,6 @@ from pathlib import Path
 import sys
 from typing import Any
 import httpx
-import questionary
-from rich.progress import (
-    BarColumn,
-    DownloadColumn,
-    Progress,
-    TextColumn,
-    TimeRemainingColumn,
-    TransferSpeedColumn,
-)
 from tream.core.config import load_config
 from tream.core.search import search_all
 from tream.core.series import VIDEO_EXTENSIONS
@@ -81,6 +72,8 @@ def _select_files(files: list[dict[str, Any]], download_all: bool) -> list[dict[
     if not sys.stdin.isatty():
         status(f"no interactive terminal; downloading all {len(files)} files")
         return files
+
+    import questionary
 
     ordered = _sort_files_for_selection(files)
     while True:
@@ -162,6 +155,15 @@ def _download_file(
     url = ts_client.get_stream_url(infohash, file_id=file_id, filename=dest.name)
     headers = {"Range": f"bytes={existing}-"} if existing > 0 else {}
     timeout = httpx.Timeout(30.0, connect=10.0, read=60.0)
+
+    from rich.progress import (
+        BarColumn,
+        DownloadColumn,
+        Progress,
+        TextColumn,
+        TimeRemainingColumn,
+        TransferSpeedColumn,
+    )
 
     progress = Progress(
         TextColumn("[bold]{task.description}"),
@@ -361,54 +363,59 @@ def _download_from_torrserver(
     all_files: bool,
     overwrite: bool,
 ) -> int:
+    playback = cfg.get("playback", {})
     ts_client = TorrServerClient(port=port)
-    ts_client.configure_settings(
-        buffer_bytes=buf_bytes,
-        preload_cache=cfg.get("playback", {}).get("preload_cache", 10),
-        connections_limit=cfg.get("playback", {}).get("connections_limit", 800),
-        enable_dht=cfg.get("playback", {}).get("enable_dht", True),
-    )
-
-    with spinner("fetching torrent metadata..."):
-        try:
-            ts_client.add_torrent(chosen_magnet, chosen_title)
-            files = ts_client.wait_for_files(chosen_infohash, timeout=40.0)
-        except TimeoutError:
-            status("metadata timeout; torrent has no active seeders")
-            return 1
-        except Exception as err:
-            status(f"failed to load torrent: {err}")
-            return 1
-
-    if not files:
-        status("no files found in torrent")
-        return 1
-
-    to_download = _select_files(files, all_files)
-    if not to_download:
-        return 0
-
-    totals: dict[str, int] = {"downloaded": 0, "resumed": 0, "skipped": 0, "failed": 0}
-    bytes_written = 0
-    status(f"downloading {len(to_download)} file(s) to {target_path}")
-
-    for f in to_download:
-        try:
-            result, written = _download_file(
-                ts_client, chosen_infohash, f, target_path, overwrite=overwrite
-            )
-        except KeyboardInterrupt:
-            status("\ndownload interrupted — partial files are kept as .part and will resume next run")
-            raise
-        totals[result] = totals.get(result, 0) + 1
-        bytes_written += written
-
-    ok_count = totals["downloaded"] + totals["resumed"] + totals["skipped"]
-    if totals["failed"]:
-        status(
-            f"{totals['failed']} of {len(to_download)} file(s) failed "
-            f"({format_bytes(bytes_written)} transferred) — re-run the same command to resume"
+    try:
+        ts_client.configure_settings(
+            buffer_bytes=buf_bytes,
+            preload_cache=playback.get("preload_cache", 0),
+            connections_limit=playback.get("connections_limit", 800),
+            enable_dht=playback.get("enable_dht", True),
+            responsive_mode=playback.get("responsive_mode", True),
         )
-        return 1
-    status(f"saved to {target_path} ({ok_count} file(s), {format_bytes(bytes_written)} transferred)")
-    return 0
+
+        with spinner("fetching torrent metadata..."):
+            try:
+                ts_client.add_torrent(chosen_magnet, chosen_title)
+                files = ts_client.wait_for_files(chosen_infohash, timeout=40.0)
+            except TimeoutError:
+                status("metadata timeout; torrent has no active seeders")
+                return 1
+            except Exception as err:
+                status(f"failed to load torrent: {err}")
+                return 1
+
+        if not files:
+            status("no files found in torrent")
+            return 1
+
+        to_download = _select_files(files, all_files)
+        if not to_download:
+            return 0
+
+        totals: dict[str, int] = {"downloaded": 0, "resumed": 0, "skipped": 0, "failed": 0}
+        bytes_written = 0
+        status(f"downloading {len(to_download)} file(s) to {target_path}")
+
+        for f in to_download:
+            try:
+                result, written = _download_file(
+                    ts_client, chosen_infohash, f, target_path, overwrite=overwrite
+                )
+            except KeyboardInterrupt:
+                status("\ndownload interrupted — partial files are kept as .part and will resume next run")
+                raise
+            totals[result] = totals.get(result, 0) + 1
+            bytes_written += written
+
+        ok_count = totals["downloaded"] + totals["resumed"] + totals["skipped"]
+        if totals["failed"]:
+            status(
+                f"{totals['failed']} of {len(to_download)} file(s) failed "
+                f"({format_bytes(bytes_written)} transferred) — re-run the same command to resume"
+            )
+            return 1
+        status(f"saved to {target_path} ({ok_count} file(s), {format_bytes(bytes_written)} transferred)")
+        return 0
+    finally:
+        ts_client.close()

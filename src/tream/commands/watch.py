@@ -4,7 +4,6 @@ import sys
 import threading
 from typing import Any
 import httpx
-import questionary
 from tream.core.config import load_config
 from tream.core.player import PlayerRunner, detect_player
 from tream.core.search import search_all
@@ -78,6 +77,7 @@ class WatchRuntime:
         self.last_loaded_infohash: str = ""
         self._buffer_override = buffer_override
         self._player_override = player_override
+        self._client: TorrServerClient | None = None
 
     def start(self) -> bool:
         try:
@@ -104,19 +104,32 @@ class WatchRuntime:
             except Exception as err:
                 self.error = f"failed to start torrserver: {err}"
                 return False
+
+        self._configure_client()
         return True
 
-    def client(self) -> TorrServerClient:
+    def _configure_client(self) -> TorrServerClient:
+        playback = self.cfg.get("playback", {})
         client = TorrServerClient(port=self.port)
         client.configure_settings(
             buffer_bytes=self.buf_bytes,
-            preload_cache=self.cfg.get("playback", {}).get("preload_cache", 10),
-            connections_limit=self.cfg.get("playback", {}).get("connections_limit", 800),
-            enable_dht=self.cfg.get("playback", {}).get("enable_dht", True),
+            preload_cache=playback.get("preload_cache", 0),
+            connections_limit=playback.get("connections_limit", 800),
+            enable_dht=playback.get("enable_dht", True),
+            responsive_mode=playback.get("responsive_mode", True),
         )
+        self._client = client
         return client
 
+    def client(self) -> TorrServerClient:
+        if self._client is not None:
+            return self._client
+        return self._configure_client()
+
     def stop(self) -> None:
+        if self._client is not None:
+            self._client.close()
+            self._client = None
         if stop_torrserver():
             status("cleaning up...")
 
@@ -371,6 +384,8 @@ def _play_movie_session(
 
     while True:
         stream_url = client.get_stream_url(infohash, file_id=file_id, filename=filename)
+        if start_pos <= 0.0 and cfg.get("playback", {}).get("prewarm", True):
+            threading.Thread(target=_prewarm_stream, args=(stream_url,), daemon=True).start()
         sub_file = _fetch_subtitles_safe(title, cfg)
 
         status("buffering...")
@@ -424,8 +439,16 @@ def _play_series_session(
 
     resume_state = get_resume_position(infohash)
 
-    # Start fetching the resume target (or first file) while the user is picking
-    _start_prewarm(client, infohash, seasons, cfg, resume_state)
+    # Start fetching the target episode while the user is picking (or before player spawns)
+    _start_prewarm(
+        client,
+        infohash,
+        seasons,
+        cfg,
+        resume_state,
+        forced_season=forced_season,
+        forced_episode=forced_episode,
+    )
 
     selected_ep = _select_episode(seasons, forced_season, forced_episode, infohash)
     if selected_ep is None:
@@ -557,6 +580,8 @@ def _select_episode(
 
     chosen_season = season_keys[0]
     if len(season_keys) > 1:
+        import questionary
+
         season_choices = [
             questionary.Choice(title=f"Season {s} ({len(seasons[s])} episodes)", value=s)
             for s in season_keys
@@ -592,6 +617,8 @@ def _prompt_episode(
     chosen_season: int,
     resume_state: dict[str, Any] | None,
 ) -> EpisodeInfo | None:
+    import questionary
+
     ep_choices: list[Any] = [
         questionary.Choice(title=_episode_label(ep, resume_state), value=ep) for ep in episodes
     ]
@@ -612,6 +639,8 @@ def _prompt_episode_flat(
     resume_state: dict[str, Any] | None,
 ) -> EpisodeInfo | None:
     """One episode list spanning all seasons, with separators per season."""
+    import questionary
+
     choices: list[Any] = []
     for season_num in sorted(seasons):
         choices.append(questionary.Separator(f"── Season {season_num} ──"))
@@ -634,6 +663,8 @@ def _post_play_menu(
     current_ep: EpisodeInfo | None = None,
 ) -> tuple[str, EpisodeInfo | None]:
     """Ask what to do after playback ends. Returns (action, target_episode)."""
+    import questionary
+
     if final_pos > 5.0:
         what = current_ep.display_name if current_ep else title
         resume_label = f"Resume {what} from {_format_seconds(final_pos)}"
@@ -661,6 +692,8 @@ def _post_play_menu(
 
 
 def _prompt_query_again(previous: str) -> str:
+    import questionary
+
     try:
         answer = questionary.text("Search:", default=previous).ask()
     except (KeyboardInterrupt, EOFError):
@@ -671,8 +704,17 @@ def _prompt_query_again(previous: str) -> str:
 def _pick_prewarm_episode(
     seasons: dict[int, list[EpisodeInfo]],
     resume_state: dict[str, Any] | None,
+    forced_season: int | None = None,
+    forced_episode: int | None = None,
 ) -> EpisodeInfo | None:
-    """Choose the episode worth preloading: the resume target, else the first."""
+    """Choose the episode worth preloading: forced target, resume target, else first."""
+    if forced_episode is not None:
+        matched = find_episode(seasons, forced_season, forced_episode)
+        if matched is not None:
+            return matched
+    elif forced_season is not None and seasons.get(forced_season):
+        return seasons[forced_season][0]
+
     if resume_state:
         try:
             matched = find_episode(
@@ -698,12 +740,19 @@ def _start_prewarm(
     seasons: dict[int, list[EpisodeInfo]],
     cfg: dict[str, Any],
     resume_state: dict[str, Any] | None = None,
+    forced_season: int | None = None,
+    forced_episode: int | None = None,
 ) -> None:
-    """Begin fetching the resume target (or first episode) while the user picks."""
+    """Begin fetching the target episode (or first episode) while the user picks."""
     if not cfg.get("playback", {}).get("prewarm", True):
         return
 
-    target = _pick_prewarm_episode(seasons, resume_state)
+    target = _pick_prewarm_episode(
+        seasons,
+        resume_state,
+        forced_season=forced_season,
+        forced_episode=forced_episode,
+    )
     if target is None:
         return
 
@@ -726,6 +775,8 @@ def _prewarm_stream(url: str) -> None:
 
 def _fetch_subtitles_safe(title: str, cfg: dict[str, Any]) -> Path | None:
     """Fetch subtitles without ever failing the playback flow."""
+    if not cfg.get("subtitles", {}).get("enabled", False):
+        return None
     try:
         from tream.utils.subtitles import fetch_subtitles
 

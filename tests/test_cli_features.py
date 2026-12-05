@@ -784,6 +784,9 @@ def test_pick_prewarm_episode_prefers_resume_target():
     # No resume state -> first episode
     assert w._pick_prewarm_episode(seasons, None) is ep1
     assert w._pick_prewarm_episode(seasons, {}) is ep1
+    # Forced season/episode overrides resume state
+    assert w._pick_prewarm_episode(seasons, {"season": 1, "episode": 1}, forced_season=2, forced_episode=5) is ep2
+    assert w._pick_prewarm_episode(seasons, None, forced_season=2) is ep2
     # Resume state matching an episode -> that episode
     assert w._pick_prewarm_episode(seasons, {"season": 2, "episode": 5}) is ep2
     # Resume state without season -> search all seasons
@@ -791,3 +794,130 @@ def test_pick_prewarm_episode_prefers_resume_target():
     # Unknown/garbage resume state -> fall back to first episode
     assert w._pick_prewarm_episode(seasons, {"season": 9, "episode": 9}) is ep1
     assert w._pick_prewarm_episode(seasons, {"season": "x", "episode": "y"}) is ep1
+
+
+def test_mpv_does_not_set_giant_stream_buffer_size(monkeypatch):
+    from tream.core import player as p
+
+    captured_cmd: list[str] = []
+
+    class _FakeProc:
+        def wait(self):
+            return 0
+
+    def fake_popen(cmd, **kwargs):
+        captured_cmd.extend(cmd)
+        return _FakeProc()
+
+    monkeypatch.setattr(p.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(p.MPVIPCClient, "get_time_pos", lambda self: None)
+    monkeypatch.setattr(p.MPVIPCClient, "get_playlist_pos", lambda self: None)
+    monkeypatch.setattr(p.sys, "stdin", type("_NoTTY", (), {"isatty": lambda self: False})())
+
+    runner = p.PlayerRunner(player_binary="mpv", buffer_bytes=256 * 1024 * 1024, title="Test")
+    runner.play("http://127.0.0.1:8090/stream/movie.mkv")
+
+    assert any(arg.startswith("--demuxer-max-bytes=") for arg in captured_cmd)
+    assert not any(arg.startswith("--stream-buffer-size=") for arg in captured_cmd)
+
+
+def test_torrserver_configure_settings_defaults_and_client_reuse(monkeypatch):
+    from tream.core import torrserver as ts
+
+    posted: list[dict] = []
+
+    class _Resp:
+        status_code = 200
+        text = "ok"
+
+        def json(self):
+            return {}
+
+    class _FakeHTTPClient:
+        is_closed = False
+
+        def post(self, url, json=None, **kwargs):
+            posted.append({"url": url, "json": json})
+            return _Resp()
+
+        def close(self):
+            self.is_closed = True
+
+    fake_http = _FakeHTTPClient()
+    monkeypatch.setattr(ts.httpx, "Client", lambda **kwargs: fake_http)
+
+    client = ts.TorrServerClient(port=8090)
+    assert client.configure_settings(buffer_bytes=128 * 1024 * 1024) is True
+    client.get_torrent(HASH_A)
+    client.close()
+
+    sets = posted[0]["json"]["sets"]
+    assert sets["PreloadCache"] == 0
+    assert sets["ResponsiveMode"] is True
+    assert len(posted) == 2
+    assert fake_http.is_closed is True
+
+
+def test_config_preload_cache_zero_and_responsive_mode(monkeypatch):
+    result, saved = _run_config(
+        ["set", "playback.preload_cache", "0"], monkeypatch, {"playback": {"preload_cache": 10}}
+    )
+    assert result.exit_code == 0
+    assert saved["playback"]["preload_cache"] == 0
+
+    bad, saved_bad = _run_config(
+        ["set", "playback.preload_cache", "101"], monkeypatch, {"playback": {}}
+    )
+    assert bad.exit_code == 1
+    assert saved_bad == {}
+
+    resp_res, saved_resp = _run_config(
+        ["set", "playback.responsive_mode", "false"], monkeypatch, {"playback": {}}
+    )
+    assert resp_res.exit_code == 0
+    assert saved_resp["playback"]["responsive_mode"] is False
+
+
+def test_play_movie_session_prewarms_on_fresh_start(monkeypatch):
+    from tream.commands import history as history_mod
+    from tream.commands import watch as w
+
+    prewarmed: list[str] = []
+
+    class _FakeRunner:
+        def __init__(self, **kwargs):
+            pass
+
+        def play(self, stream_url, is_playlist=False):
+            return 0.0
+
+    class _ImmediateThread:
+        def __init__(self, target=None, args=(), daemon=None):
+            self._target = target
+            self._args = args
+
+        def start(self):
+            if self._target:
+                self._target(*self._args)
+
+    monkeypatch.setattr(w, "PlayerRunner", _FakeRunner)
+    monkeypatch.setattr(w, "_fetch_subtitles_safe", lambda *a, **k: None)
+    monkeypatch.setattr(w, "_prewarm_stream", lambda url: prewarmed.append(url))
+    monkeypatch.setattr(w.threading, "Thread", _ImmediateThread)
+    monkeypatch.setattr(history_mod, "add_history_entry", lambda **k: None)
+
+    action = w._play_movie_session(
+        _FakeRuntime(),
+        _FakeTSClient(),
+        [{"id": 1, "path": "movie.mkv", "length": 1000}],
+        f"magnet:?xt=urn:btih:{HASH_A}",
+        "Movie",
+        HASH_A,
+        _base_cfg(),
+        resume_seconds=0.0,
+        verbose=False,
+        once=True,
+        allow_result_loop=False,
+    )
+    assert action == w.ACTION_DONE
+    assert prewarmed == ["http://127.0.0.1:8090/stream/fake"]

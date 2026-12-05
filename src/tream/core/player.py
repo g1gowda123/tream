@@ -10,9 +10,9 @@ import threading
 import time
 from typing import Any
 import uuid
-from tream.core.config import is_termux, load_config
-from tream.utils.cache import buffer_to_vlc_caching_ms, format_bytes
-from tream.utils.logging import get_console, get_logger, status
+from tream.core.config import is_termux
+from tream.utils.cache import buffer_to_vlc_caching_ms
+from tream.utils.logging import get_console, get_logger
 
 PLAYER_CANDIDATES = ["mpv", "vlc"]
 
@@ -310,9 +310,7 @@ class PlayerRunner:
             "--cache=yes",
             f"--demuxer-max-bytes={self.buffer_bytes}",
             f"--demuxer-max-back-bytes={self.buffer_bytes}",
-            f"--stream-buffer-size={self.buffer_bytes}",
             f"--input-ipc-server={ipc_target}",
-            "--msg-level=ipc=no",
         ]
 
         if not self.verbose:
@@ -322,6 +320,8 @@ class PlayerRunner:
                 "--really-quiet",
                 "--terminal=no",
             ])
+        else:
+            cmd.append("--msg-level=ipc=no")
 
         if self.title:
             cmd.append(f"--title=tream - {self.title}")
@@ -358,12 +358,14 @@ class PlayerRunner:
         stop_polling = threading.Event()
 
         def _poll_position() -> None:
-            time.sleep(1.0)
+            if stop_polling.wait(1.0):
+                return
             while not stop_polling.is_set():
                 pos = ipc_client.get_time_pos()
                 if pos is not None and pos > 0:
                     self.last_position = pos
-                time.sleep(1.5)
+                if stop_polling.wait(1.5):
+                    break
 
         poller = threading.Thread(target=_poll_position, daemon=True)
         poller.start()

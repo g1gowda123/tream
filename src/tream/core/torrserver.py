@@ -1,18 +1,16 @@
 import atexit
 import os
 from pathlib import Path
-import platform
-import re
 import shutil
 import signal
 import subprocess
 import sys
 import time
 from typing import Any
+from urllib.parse import quote
 import httpx
-from tream.core.config import get_data_dir, is_termux, load_config
-from tream.utils.cache import parse_buffer_size
-from tream.utils.logging import get_logger, status
+from tream.core.config import get_data_dir, is_termux
+from tream.utils.logging import get_logger
 
 _torrserver_proc: subprocess.Popen[bytes] | None = None
 _spawned_by_tream: bool = False
@@ -63,11 +61,14 @@ def find_torrserver_binary(configured_path: str = "torrserver") -> Path | None:
     return None
 
 
-def is_port_in_use(port: int) -> bool:
+def is_port_in_use(port: int, client: httpx.Client | None = None) -> bool:
     """Check if TorrServer is actively responding on the given port."""
     url = f"http://127.0.0.1:{port}/echo"
     try:
-        resp = httpx.get(url, timeout=0.8)
+        if client is not None:
+            resp = client.get(url)
+        else:
+            resp = httpx.get(url, timeout=0.8)
         return resp.status_code == 200
     except Exception:
         return False
@@ -136,18 +137,19 @@ def spawn_torrserver(port: int = 8090, binary_path: Path | None = None) -> None:
 
     # Wait up to 10 seconds for the HTTP service to start
     start_time = time.monotonic()
-    while time.monotonic() - start_time < 10.0:
-        if _torrserver_proc.poll() is not None:
-            code = _torrserver_proc.returncode
-            _torrserver_proc = None
-            _spawned_by_tream = False
-            raise RuntimeError(f"TorrServer process exited unexpectedly with code {code}")
+    with httpx.Client(timeout=0.8) as probe_client:
+        while time.monotonic() - start_time < 10.0:
+            if _torrserver_proc.poll() is not None:
+                code = _torrserver_proc.returncode
+                _torrserver_proc = None
+                _spawned_by_tream = False
+                raise RuntimeError(f"TorrServer process exited unexpectedly with code {code}")
 
-        if is_port_in_use(port):
-            logger.debug("TorrServer successfully started on port %d", port)
-            return
+            if is_port_in_use(port, client=probe_client):
+                logger.debug("TorrServer successfully started on port %d", port)
+                return
 
-        time.sleep(0.2)
+            time.sleep(0.1)
 
     stop_torrserver()
     raise TimeoutError(f"TorrServer failed to respond on port {port} within 10 seconds")
@@ -200,33 +202,49 @@ class TorrServerClient:
         self.port = port
         self.base_url = f"http://127.0.0.1:{port}"
         self.timeout = timeout
+        self._client: httpx.Client | None = None
+
+    def _http(self) -> httpx.Client:
+        if self._client is None or self._client.is_closed:
+            self._client = httpx.Client(timeout=self.timeout)
+        return self._client
+
+    def close(self) -> None:
+        if self._client is not None and not self._client.is_closed:
+            try:
+                self._client.close()
+            except Exception:
+                pass
+            self._client = None
 
     def configure_settings(
         self,
         buffer_bytes: int,
-        preload_cache: int = 10,
+        preload_cache: int = 0,
         connections_limit: int = 800,
         enable_dht: bool = True,
         reader_read_ahead: int = 95,
+        responsive_mode: bool = True,
     ) -> bool:
         """Configure TorrServer memory cache and network settings."""
         url = f"{self.base_url}/settings"
+        clamped_preload = max(0, min(100, int(preload_cache)))
         payload = {
             "action": "set",
             "sets": {
                 "CacheSize": buffer_bytes,
-                "PreloadCache": preload_cache,
+                "PreloadCache": clamped_preload,
                 "ConnectionsLimit": connections_limit,
                 "UseDisk": False,
                 "DisableDHT": not enable_dht,
                 "ReaderReadAHead": reader_read_ahead,
+                "ResponsiveMode": responsive_mode,
             },
         }
 
         try:
-            with httpx.Client(timeout=self.timeout) as client:
-                resp = client.post(url, json=payload)
-                return resp.status_code == 200
+            resp = self._http().post(url, json=payload)
+            return resp.status_code == 200
         except Exception as err:
             get_logger().warning("Failed to configure TorrServer settings: %s", err)
             return False
@@ -243,30 +261,27 @@ class TorrServerClient:
             "save_to_db": False,
         }
 
-        with httpx.Client(timeout=self.timeout) as client:
-            resp = client.post(url, json=payload)
-            if resp.status_code != 200:
-                raise RuntimeError(f"TorrServer add torrent failed: HTTP {resp.status_code} {resp.text}")
-            return resp.json()
+        resp = self._http().post(url, json=payload)
+        if resp.status_code != 200:
+            raise RuntimeError(f"TorrServer add torrent failed: HTTP {resp.status_code} {resp.text}")
+        return resp.json()
 
     def get_torrent(self, infohash: str) -> dict[str, Any]:
         """Fetch current status and file details for a torrent."""
         url = f"{self.base_url}/torrents"
         payload = {"action": "get", "hash": infohash.lower()}
 
-        with httpx.Client(timeout=self.timeout) as client:
-            resp = client.post(url, json=payload)
-            if resp.status_code != 200:
-                raise RuntimeError(f"TorrServer get torrent failed: HTTP {resp.status_code} {resp.text}")
-            return resp.json()
+        resp = self._http().post(url, json=payload)
+        if resp.status_code != 200:
+            raise RuntimeError(f"TorrServer get torrent failed: HTTP {resp.status_code} {resp.text}")
+        return resp.json()
 
     def drop_torrent(self, infohash: str) -> None:
         """Drop torrent from TorrServer memory."""
         url = f"{self.base_url}/torrents"
         payload = {"action": "drop", "hash": infohash.lower()}
         try:
-            with httpx.Client(timeout=3.0) as client:
-                client.post(url, json=payload)
+            self._http().post(url, json=payload, timeout=3.0)
         except Exception:
             pass
 
@@ -296,7 +311,6 @@ class TorrServerClient:
     def get_stream_url(self, infohash: str, file_id: int | None = None, filename: str = "") -> str:
         """Build playback stream URL for a file in the torrent."""
         clean_name = filename.strip() or "video"
-        from urllib.parse import quote
         safe_name = quote(clean_name)
         if file_id is not None:
             return f"{self.base_url}/stream/{safe_name}?link={infohash.lower()}&index={file_id}&play"

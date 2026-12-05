@@ -1,5 +1,3 @@
-import asyncio
-from dataclasses import asdict
 import json
 import sys
 from pathlib import Path
@@ -7,14 +5,6 @@ from typing import Annotated, Optional
 import typer
 from tream import __version__
 from tream.commands.config_cmd import config_app
-from tream.commands.doctor import run_doctor
-from tream.commands.download import download_magnet, resolve_download_target, run_download
-from tream.commands.history import clear_history, load_history, run_history
-from tream.commands.update import run_update
-from tream.commands.watch import list_results, stream_magnet, watch_stream
-from tream.core.config import load_config
-from tream.core.search import search_all, unknown_provider_names
-from tream.core.torrserver import stop_torrserver
 from tream.utils.logging import init_logging, status
 from tream.utils.magnet import looks_like_torrent_ref
 
@@ -203,17 +193,25 @@ def main(
 
     provider_override = _split_providers(providers)
     if provider_override:
+        from tream.core.search import unknown_provider_names
+
         unknown = unknown_provider_names(provider_override)
         if unknown:
             _fail(f"unknown provider(s): {', '.join(unknown)}")
 
     if doctor:
+        from tream.commands.doctor import run_doctor
+
         raise typer.Exit(code=run_doctor(network=network))
 
     if update:
+        from tream.commands.update import run_update
+
         raise typer.Exit(code=run_update())
 
     if history:
+        from tream.commands.history import clear_history, load_history, run_history
+
         if clear:
             removed = clear_history()
             raise typer.Exit(code=0 if removed >= 0 else 1)
@@ -243,6 +241,8 @@ def main(
 
     if magnet_ref is not None:
         if download:
+            from tream.commands.download import download_magnet, resolve_download_target
+
             query, folder = resolve_download_target(args, explicit=output)
             rc = download_magnet(
                 magnet_ref,
@@ -253,6 +253,8 @@ def main(
                 overwrite=overwrite,
             )
             raise typer.Exit(code=rc)
+
+        from tream.commands.watch import stream_magnet
 
         rc = stream_magnet(
             magnet_ref,
@@ -277,6 +279,8 @@ def main(
 
     try:
         if download:
+            from tream.commands.download import resolve_download_target, run_download
+
             query, folder = resolve_download_target(args, explicit=output)
             if not query:
                 _fail("no search query provided alongside the download folder")
@@ -296,6 +300,11 @@ def main(
         query = " ".join(args)
 
         if as_json:
+            import asyncio
+            from dataclasses import asdict
+            from tream.core.config import load_config
+            from tream.core.search import search_all
+
             cfg = load_config()
             results = asyncio.run(
                 search_all(query, cfg, providers_override=provider_override, min_seeders=min_seeders)
@@ -304,9 +313,13 @@ def main(
             raise typer.Exit(code=0)
 
         if list_only:
+            from tream.commands.watch import list_results
+
             raise typer.Exit(
                 code=list_results(query, providers=provider_override, min_seeders=min_seeders)
             )
+
+        from tream.commands.watch import watch_stream
 
         rc = watch_stream(
             query=query,
@@ -323,6 +336,8 @@ def main(
         )
         raise typer.Exit(code=rc)
     except KeyboardInterrupt:
+        from tream.core.torrserver import stop_torrserver
+
         status("\ncleaning up...")
         stop_torrserver()
         sys.exit(130)

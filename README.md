@@ -130,7 +130,7 @@ TorrServer keeps running between playbacks and the torrent stays loaded, so repl
 
 (These are forwarded to mpv over its IPC socket, so mpv's own keyboard shortcuts keep working when its window is focused.)
 
-tream also trims time-to-first-frame: torrent metadata is polled immediately (no fixed startup sleep), the `playback.preload_cache` default is a low 10 seconds, and in series mode tream starts fetching the episode you're likely to play (your resume point, or the first episode) while you are still picking.
+tream also trims time-to-first-frame: torrent metadata is polled immediately (no fixed startup sleep), `playback.preload_cache` defaults to `0` (so TorrServer streams immediately into mpv's cache rather than pre-buffering a percentage of `buffer` first), `playback.responsive_mode` streams partial pieces right away, and `playback.prewarm` starts fetching piece 0 while you pick an episode in `-s` mode or while the player initializes for movies.
 
 ### 4. Download Torrents (`-d`)
 Search, choose a result, and download files directly to a folder with a live progress bar showing transferred bytes, rate, and ETA:
@@ -278,10 +278,11 @@ torrserver_binary = "torrserver"
 
 [playback]
 buffer = "256M"
-preload_cache = 10
+preload_cache = 0
 connections_limit = 800
 enable_dht = true
 prewarm = true
+responsive_mode = true
 
 [search]
 providers = ["yts", "apibay", "nyaa"]
@@ -364,12 +365,13 @@ Just re-run the exact same download command. tream keeps partial files as `.part
 The pause between `Playing:` and the video is a mix of mpv start-up (your `mpv.conf`, shader profiles, window creation) and torrent warm-up (finding peers and fetching the first pieces). Resuming from a timestamp adds extra delay because the player must seek to a random offset, which needs index/data pieces from the middle of the file. You can nudge the torrent side:
 
 ```bash
-tream "query" --min-seeders 10          # avoid poorly-seeded torrents
-tream config set playback.preload_cache 5  # start serving sooner (default 10s)
+tream "query" --min-seeders 10             # avoid poorly-seeded torrents
+tream config set playback.preload_cache 0  # don't pre-buffer % of CacheSize before streaming (default 0)
+tream config set playback.responsive_mode true  # stream partial pieces immediately (default true)
 tream config set playback.enable_dht true  # find more peers (default on)
 ```
 
-`playback.prewarm` (default `true`) already starts fetching your resume point (or the first episode) while you pick in `-s` mode. If start-up stays slow with any player, check your mpv configuration (`mpv --no-config <url>` is a quick baseline) and prefer well-seeded releases.
+`playback.prewarm` (default `true`) starts fetching piece 0 while the player opens (or while you pick in `-s` mode). If start-up stays slow with any player, check your mpv configuration (`mpv --no-config <url>` is a quick baseline — heavy shaders/profiles add GPU startup time) and prefer well-seeded releases.
 
 ---
 
