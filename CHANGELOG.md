@@ -1,0 +1,28 @@
+# Changelog
+
+## 1.0.6
+- Updated `YTSProvider` to the active `movies-api.accel.li` endpoint with `yts.pw` / `yts.lt` / `yts.bz` fallbacks.
+- Added Nyaa mirror fallback (`nyaa.iss.ink`, `nyaa.eu`) with stdlib `HTMLParser` when `nyaa.si` RSS is unreachable.
+
+## 1.0.5
+- Added **Best throughput / most stable** (`stable`) sort mode to the interactive picker.
+
+## 1.0.4
+- Made picker prompt/selection indicators high-contrast bold green across dark terminal themes.
+- Healed zeroed TorrServer peer/retracker defaults (`RetrackersMode`, `DefaultTrackers`, `EnableLPD`) when configuring TorrServer.
+- Added `--cache-pause-initial=yes` and `--cache-pause-wait=3` to MPV flags to prevent `Cache: 0s` micro-stuttering.
+
+## 1.0.3
+- Replaced `typer`, `rich`, `questionary`, and `beautifulsoup4` with stdlib `argparse`, `html.parser`, and a lightweight ANSI/termios/msvcrt UI (`~46 MB` → `~3.5 MB` installed).
+- Added **Smallest size** (`size_asc`) sort mode and `uv tool` upgrade detection.
+
+## 1.0.2
+- Made `rapidfuzz` optional with a stdlib `difflib` fallback for pure-Python installs on Android/Termux.
+- Fixed `termux-open-url` series playback by unwrapping `.m3u` playlist URLs.
+- Updated `README.md` platform setup instructions.
+
+## 1.0.1
+- Removed oversized `--stream-buffer-size` from MPV flags, lowered `preload_cache` default to `0`, enabled `ResponsiveMode`, pooled TorrServer HTTP connections, and added prewarming for movies.
+
+## 1.0.0
+- Initial full release: session follow-up menu, live terminal playback controls, series/anime auto-grouping & resume, resumable `.part` downloads, interactive picker sorting/filtering, `tream config`, and `tream --doctor`.
