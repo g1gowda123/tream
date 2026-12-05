@@ -198,3 +198,101 @@ async def test_x1337_provider_stdlib_html_parser():
         assert results[0].size == int(2.4 * 1024 * 1024 * 1024)
     finally:
         httpx.AsyncClient = original_client
+
+
+@pytest.mark.asyncio
+async def test_yts_provider_falls_back_when_primary_fails():
+    calls: list[str] = []
+
+    async def mock_handler(request):
+        calls.append(request.url.host)
+        if request.url.host == "movies-api.accel.li":
+            raise httpx.ConnectError("blocked")
+        return httpx.Response(
+            200,
+            json={
+                "status": "ok",
+                "data": {
+                    "movies": [
+                        {
+                            "title_long": "Blade Runner (1982)",
+                            "torrents": [
+                                {
+                                    "hash": "e36780c888d30e52516fa8a4f02fa5ac143cebb2",
+                                    "quality": "1080p",
+                                    "type": "bluray",
+                                    "seeds": 45,
+                                    "peers": 3,
+                                    "size_bytes": 1900000000,
+                                }
+                            ],
+                        }
+                    ]
+                },
+            },
+        )
+
+    transport = httpx.MockTransport(mock_handler)
+    provider = YTSProvider()
+    original_client = httpx.AsyncClient
+
+    def custom_client(**kwargs):
+        kwargs["transport"] = transport
+        return original_client(**kwargs)
+
+    httpx.AsyncClient = custom_client
+    try:
+        results = await provider.search("blade runner")
+        assert len(calls) >= 2
+        assert len(results) == 1
+        assert results[0].title == "Blade Runner (1982) [1080p] bluray"
+    finally:
+        httpx.AsyncClient = original_client
+
+
+@pytest.mark.asyncio
+async def test_nyaa_provider_html_mirror_fallback():
+    html = """
+    <html><body><table><tbody>
+      <tr class="default">
+        <td><a href="/?c=1_2" title="Anime - English-translated"></a></td>
+        <td colspan="2">
+          <a href="/view/1#comments" class="comments">1</a>
+          <a href="/view/1" title="[SubsPlease] Jujutsu Kaisen - 01 (1080p)">[SubsPlease] Jujutsu Kaisen - 01 (1080p)</a>
+        </td>
+        <td class="text-center">
+          <a href="magnet:?xt=urn:btih:e36780c888d30e52516fa8a4f02fa5ac143cebb2&amp;dn=JJK">m</a>
+        </td>
+        <td class="text-center">1.4 GiB</td>
+        <td class="text-center">2026-11-30</td>
+        <td class="text-center">150</td>
+        <td class="text-center">12</td>
+        <td class="text-center">500</td>
+      </tr>
+    </tbody></table></body></html>
+    """
+
+    async def mock_handler(request):
+        if request.url.host == "nyaa.si":
+            raise httpx.ConnectError("blocked")
+        return httpx.Response(200, text=html)
+
+    transport = httpx.MockTransport(mock_handler)
+    provider = NyaaProvider()
+    original_client = httpx.AsyncClient
+
+    def custom_client(**kwargs):
+        kwargs["transport"] = transport
+        return original_client(**kwargs)
+
+    httpx.AsyncClient = custom_client
+    try:
+        results = await provider.search("jujutsu")
+        assert len(results) == 1
+        assert results[0].title == "[SubsPlease] Jujutsu Kaisen - 01 (1080p)"
+        assert results[0].seeders == 150
+        assert results[0].leechers == 12
+        assert results[0].quality == "1080P"
+        assert results[0].category == "Anime - English-translated"
+    finally:
+        httpx.AsyncClient = original_client

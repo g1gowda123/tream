@@ -2,7 +2,12 @@ import httpx
 from tream.providers.base import SearchProvider, SearchResult
 from tream.utils.magnet import build_magnet
 
-_DEFAULT_API_URL = "https://yts.mx/api/v2/list_movies.json"
+_DEFAULT_API_URL = "https://movies-api.accel.li/api/v2/list_movies.json"
+_FALLBACK_API_URLS = [
+    "https://yts.pw/api/v2/list_movies.json",
+    "https://yts.lt/api/v2/list_movies.json",
+    "https://yts.bz/api/v2/list_movies.json",
+]
 
 
 class YTSProvider(SearchProvider):
@@ -14,18 +19,30 @@ class YTSProvider(SearchProvider):
 
     async def search(self, query: str) -> list[SearchResult]:
         params = {"query_term": query, "limit": 20}
-        headers = {"User-Agent": "Mozilla/5.0 tream/0.1"}
+        headers = {"User-Agent": "Mozilla/5.0 tream/1.0"}
 
-        try:
-            async with httpx.AsyncClient(timeout=self.timeout, follow_redirects=True) as client:
-                resp = await client.get(self.api_url, params=params, headers=headers)
-                if resp.status_code != 200:
-                    return []
-                data = resp.json()
-        except Exception:
+        urls = [self.api_url]
+        if self.api_url == _DEFAULT_API_URL:
+            urls.extend(u for u in _FALLBACK_API_URLS if u != self.api_url)
+
+        data = None
+        async with httpx.AsyncClient(timeout=self.timeout, follow_redirects=True) as client:
+            for url in urls:
+                try:
+                    resp = await client.get(url, params=params, headers=headers)
+                    if resp.status_code != 200:
+                        continue
+                    parsed = resp.json()
+                    if isinstance(parsed, dict) and "data" in parsed:
+                        data = parsed
+                        break
+                except Exception:
+                    continue
+
+        if not data:
             return []
 
-        movies = data.get("data", {}).get("movies", [])
+        movies = data.get("data", {}).get("movies") or []
         if not movies:
             return []
 
