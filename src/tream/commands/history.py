@@ -101,7 +101,7 @@ def _entry_label(item: dict[str, Any]) -> str:
 
 def print_history_table(history: list[dict[str, Any]]) -> None:
     """Print watch history as a table for non-interactive usage."""
-    from rich.table import Table
+    from tream.utils.ui import Table
 
     console = get_console()
     table = Table(title="tream :: watch history", title_style="bold cyan", header_style="bold")
@@ -140,19 +140,19 @@ def run_history(
         status("no interactive terminal; run in a terminal to resume an entry")
         return 0
 
-    import questionary
+    from tream.utils.ui import Choice, select
 
     choices: list[Any] = [
-        questionary.Choice(title=_entry_label(item), value=item) for item in history
+        Choice(title=_entry_label(item), value=item) for item in history
     ]
-    choices.append(questionary.Choice(title="[Cancel]", value=None))
+    choices.append(Choice(title="[Cancel]", value=None))
 
     try:
-        selected = questionary.select(
+        selected = select(
             "Select from watch history:",
             choices=choices,
             use_indicator=True,
-        ).ask()
+        )
     except (KeyboardInterrupt, EOFError):
         return 0
 

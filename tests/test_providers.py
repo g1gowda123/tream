@@ -142,3 +142,59 @@ async def test_nyaa_provider():
         assert results[0].size == int(1.4 * 1024 * 1024 * 1024)
     finally:
         httpx.AsyncClient = original_client
+
+
+@pytest.mark.asyncio
+async def test_x1337_provider_stdlib_html_parser():
+    from tream.providers.x1337 import X1337Provider
+
+    search_html = """
+    <html><body>
+      <table class="table-list table">
+        <tbody>
+          <tr>
+            <td class="coll-1 name">
+              <a href="/sub/1/0/" class="icon"><i class="flaticon"></i></a>
+              <a href="/torrent/12345/Dune-Part-Two-1080p/">Dune Part Two 1080p WEB-DL</a>
+            </td>
+            <td class="coll-2 seeds">250</td>
+            <td class="coll-3 leeches">18</td>
+            <td class="coll-date">Today</td>
+            <td class="coll-4 size mob-uploader">2.4 GB<span class="seeds">250</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </body></html>
+    """
+    detail_html = """
+    <html><body>
+      <a href="magnet:?xt=urn:btih:e36780c888d30e52516fa8a4f02fa5ac143cebb2&dn=Dune">Magnet Download</a>
+    </body></html>
+    """
+
+    async def mock_handler(request):
+        if "/search/" in request.url.path:
+            return httpx.Response(200, text=search_html)
+        return httpx.Response(200, text=detail_html)
+
+    transport = httpx.MockTransport(mock_handler)
+    provider = X1337Provider(base_url="https://1337x.to")
+
+    original_client = httpx.AsyncClient
+
+    def custom_client(**kwargs):
+        kwargs["transport"] = transport
+        return original_client(**kwargs)
+
+    httpx.AsyncClient = custom_client
+    try:
+        results = await provider.search("dune")
+        assert len(results) == 1
+        assert results[0].title == "Dune Part Two 1080p WEB-DL"
+        assert results[0].infohash == "e36780c888d30e52516fa8a4f02fa5ac143cebb2"
+        assert results[0].seeders == 250
+        assert results[0].leechers == 18
+        assert results[0].quality == "1080P"
+        assert results[0].size == int(2.4 * 1024 * 1024 * 1024)
+    finally:
+        httpx.AsyncClient = original_client

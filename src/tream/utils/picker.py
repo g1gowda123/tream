@@ -52,7 +52,7 @@ def _format_result_label(r: SearchResult, index: int) -> str:
 
 def print_results_table(query: str, results: list[SearchResult]) -> None:
     """Print a clean, script-friendly table of search results (no prompts)."""
-    from rich.table import Table
+    from tream.utils.ui import Table
 
     console = get_console()
     if not results:
@@ -112,7 +112,7 @@ def interactive_pick_result(
         )
         return None
 
-    import questionary
+    from tream.utils.ui import Choice, select
 
     found_qualities = sorted(
         {r.quality.upper() for r in results if r.quality and r.quality.upper() != "UNKNOWN"},
@@ -153,13 +153,13 @@ def interactive_pick_result(
 
         choices: list[Any] = []
         for i, r in enumerate(current_page_items, start=start_idx + 1):
-            choices.append(questionary.Choice(title=_format_result_label(r, i), value=r))
+            choices.append(Choice(title=_format_result_label(r, i), value=r))
 
-        choices.append(questionary.Choice(title="---", value="__DIVIDER__", disabled=True))
+        choices.append(Choice(title="---", value="__DIVIDER__", disabled=True))
 
         if page_idx + 1 < total_pages:
             choices.append(
-                questionary.Choice(
+                Choice(
                     title=f"  [>> Next Page ({page_idx + 2}/{total_pages})]",
                     value="__NEXT__",
                 )
@@ -167,7 +167,7 @@ def interactive_pick_result(
 
         if page_idx > 0:
             choices.append(
-                questionary.Choice(
+                Choice(
                     title=f"  [<< Previous Page ({page_idx}/{total_pages})]",
                     value="__PREV__",
                 )
@@ -175,27 +175,27 @@ def interactive_pick_result(
 
         if len(found_qualities) > 1:
             choices.append(
-                questionary.Choice(
+                Choice(
                     title=f"  [Filter Resolution: currently '{filter_display}']",
                     value="__FILTER_QUALITY__",
                 )
             )
 
         choices.append(
-            questionary.Choice(
+            Choice(
                 title=f"  [Sort: {SORT_MODES[sort_mode]}]",
                 value="__SORT__",
             )
         )
 
-        choices.append(questionary.Choice(title="  [Cancel / Exit]", value=None))
+        choices.append(Choice(title="  [Cancel / Exit]", value=None))
 
         try:
-            selection = questionary.select(
+            selection = select(
                 "Select result to stream:",
                 choices=choices,
                 use_indicator=True,
-            ).ask()
+            )
         except (KeyboardInterrupt, EOFError):
             console.clear()
             return None
@@ -213,14 +213,14 @@ def interactive_pick_result(
             continue
 
         if selection == "__FILTER_QUALITY__":
-            q_choices = [questionary.Choice(title="Show All Resolutions", value="ALL")]
+            q_choices = [Choice(title="Show All Resolutions", value="ALL")]
             for q in found_qualities:
                 count = sum(1 for r in results if r.quality.upper() == q)
-                q_choices.append(questionary.Choice(title=f"{q} ({count} torrents)", value=q))
-            q_choices.append(questionary.Choice(title="[Back]", value="__BACK__"))
+                q_choices.append(Choice(title=f"{q} ({count} torrents)", value=q))
+            q_choices.append(Choice(title="[Back]", value="__BACK__"))
 
             try:
-                new_q = questionary.select("Select resolution:", choices=q_choices).ask()
+                new_q = select("Select resolution:", choices=q_choices)
             except (KeyboardInterrupt, EOFError):
                 new_q = "__BACK__"
 
@@ -231,12 +231,12 @@ def interactive_pick_result(
 
         if selection == "__SORT__":
             s_choices = [
-                questionary.Choice(title=label, value=mode) for mode, label in SORT_MODES.items()
+                Choice(title=label, value=mode) for mode, label in SORT_MODES.items()
             ]
-            s_choices.append(questionary.Choice(title="[Back]", value="__BACK__"))
+            s_choices.append(Choice(title="[Back]", value="__BACK__"))
 
             try:
-                new_sort = questionary.select("Sort results by:", choices=s_choices).ask()
+                new_sort = select("Sort results by:", choices=s_choices)
             except (KeyboardInterrupt, EOFError):
                 new_sort = "__BACK__"
 

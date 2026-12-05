@@ -1,7 +1,7 @@
 import asyncio
+from html.parser import HTMLParser
 import re
 from urllib.parse import quote_plus
-from bs4 import BeautifulSoup
 import httpx
 from tream.providers.base import SearchProvider, SearchResult, extract_quality
 from tream.utils.cache import parse_buffer_size
@@ -9,6 +9,108 @@ from tream.utils.magnet import parse_magnet
 
 _DEFAULT_DOMAIN = "https://1337x.to"
 _FALLBACK_DOMAINS = ["https://1337x.st", "https://1337x.ws", "https://1337x.eu"]
+
+
+class _DetailPageParser(HTMLParser):
+    """Extract magnet link or infohash text from a 1337x torrent detail page."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.magnet: str = ""
+        self.infohash_text: str = ""
+        self._in_infohash: int = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attr_map = dict(attrs)
+        if tag == "a" and not self.magnet:
+            href = attr_map.get("href") or ""
+            if href.startswith("magnet:?"):
+                self.magnet = href
+        if tag in ("div", "span"):
+            classes = (attr_map.get("class") or "").split()
+            if "infohash-box" in classes or "infohash" in classes:
+                self._in_infohash += 1
+        elif self._in_infohash > 0 and tag in ("div", "span"):
+            self._in_infohash += 1
+
+    def handle_endtag(self, tag: str) -> None:
+        if self._in_infohash > 0 and tag in ("div", "span"):
+            self._in_infohash -= 1
+
+    def handle_data(self, data: str) -> None:
+        if self._in_infohash > 0 and not self.magnet:
+            self.infohash_text += data
+
+
+class _SearchTableParser(HTMLParser):
+    """Extract torrent rows from the 1337x search results table."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.rows: list[dict] = []
+        self._table_depth: int = 0
+        self._in_tr: bool = False
+        self._in_td: bool = False
+        self._td_texts: list[str] = []
+        self._cur_td_text: list[str] = []
+        self._cur_href: str = ""
+        self._cur_title_parts: list[str] = []
+        self._in_torrent_a: bool = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attr_map = dict(attrs)
+        if tag == "table":
+            classes = (attr_map.get("class") or "").split()
+            if self._table_depth > 0:
+                self._table_depth += 1
+            elif "table-list" in classes:
+                self._table_depth = 1
+            return
+
+        if self._table_depth == 0:
+            return
+
+        if tag == "tr":
+            self._in_tr = True
+            self._td_texts = []
+            self._cur_href = ""
+            self._cur_title_parts = []
+        elif tag == "td" and self._in_tr:
+            self._in_td = True
+            self._cur_td_text = []
+        elif tag == "a" and self._in_td and len(self._td_texts) == 0 and not self._cur_href:
+            href = attr_map.get("href") or ""
+            if href.startswith("/torrent/"):
+                self._cur_href = href
+                self._in_torrent_a = True
+
+    def handle_endtag(self, tag: str) -> None:
+        if self._table_depth == 0:
+            return
+        if tag == "table":
+            self._table_depth -= 1
+            return
+        if tag == "a" and self._in_torrent_a:
+            self._in_torrent_a = False
+        elif tag == "td" and self._in_td:
+            self._td_texts.append("".join(self._cur_td_text).strip())
+            self._in_td = False
+        elif tag == "tr" and self._in_tr:
+            self._in_tr = False
+            if len(self._td_texts) >= 5 and self._cur_href:
+                self.rows.append(
+                    {
+                        "title": "".join(self._cur_title_parts).strip(),
+                        "href": self._cur_href,
+                        "cols": self._td_texts,
+                    }
+                )
+
+    def handle_data(self, data: str) -> None:
+        if self._in_td:
+            self._cur_td_text.append(data)
+            if self._in_torrent_a:
+                self._cur_title_parts.append(data)
 
 
 class X1337Provider(SearchProvider):
@@ -24,16 +126,14 @@ class X1337Provider(SearchProvider):
             resp = await client.get(detail_url)
             if resp.status_code != 200:
                 return "", ""
-            soup = BeautifulSoup(resp.text, "html.parser")
-            magnet_link = soup.find("a", href=re.compile(r"^magnet:\?"))
-            if magnet_link and magnet_link.get("href"):
-                magnet_uri = str(magnet_link["href"])
-                info = parse_magnet(magnet_uri)
-                return magnet_uri, info.infohash
-
-            infohash_elem = soup.find("div", class_="infohash-box") or soup.find("span", class_="infohash")
-            if infohash_elem and infohash_elem.text:
-                ih = infohash_elem.text.strip().lower()
+            parser = _DetailPageParser()
+            parser.feed(resp.text)
+            parser.close()
+            if parser.magnet:
+                info = parse_magnet(parser.magnet)
+                return parser.magnet, info.infohash
+            ih = parser.infohash_text.strip().lower()
+            if ih:
                 return "", ih
         except Exception:
             pass
@@ -64,50 +164,28 @@ class X1337Provider(SearchProvider):
             if not html:
                 return []
 
-            soup = BeautifulSoup(html, "html.parser")
-            table = soup.find("table", class_="table-list")
-            if not table:
+            parser = _SearchTableParser()
+            parser.feed(html)
+            parser.close()
+            if not parser.rows:
                 return []
 
-            tbody = table.find("tbody") or table
-            rows = tbody.find_all("tr")
-
             extracted: list[dict] = []
-            for row in rows:
-                cols = row.find_all("td")
-                if len(cols) < 5:
-                    continue
-
-                name_col = cols[0]
-                links = name_col.find_all("a")
-                # Usually second link in td.name is the torrent link (first is icon or category)
-                torrent_link = None
-                for a in links:
-                    href = a.get("href", "")
-                    if href.startswith("/torrent/"):
-                        torrent_link = a
-                        break
-
-                if not torrent_link:
-                    continue
-
-                title = torrent_link.text.strip()
-                detail_url = f"{active_domain}{torrent_link['href']}"
-
+            for row in parser.rows:
+                cols = row["cols"]
                 try:
-                    seeders = int(cols[1].text.strip().replace(",", ""))
+                    seeders = int(cols[1].replace(",", ""))
                 except (ValueError, TypeError):
                     seeders = 0
 
                 try:
-                    leechers = int(cols[2].text.strip().replace(",", ""))
+                    leechers = int(cols[2].replace(",", ""))
                 except (ValueError, TypeError):
                     leechers = 0
 
-                size_text = cols[4].text.strip() if len(cols) > 4 else ""
+                size_text = cols[4] if len(cols) > 4 else ""
                 size = 0
                 if size_text:
-                    # 1337x format: "1.4 GB" or "500 MB" (sometimes contains seed count text)
                     size_match = re.search(r"([0-9]+(?:\.[0-9]+)?\s*[a-zA-Z]+)", size_text)
                     if size_match:
                         try:
@@ -117,8 +195,8 @@ class X1337Provider(SearchProvider):
 
                 extracted.append(
                     {
-                        "title": title,
-                        "detail_url": detail_url,
+                        "title": row["title"],
+                        "detail_url": f"{active_domain}{row['href']}",
                         "seeders": seeders,
                         "leechers": leechers,
                         "size": size,
@@ -136,6 +214,7 @@ class X1337Provider(SearchProvider):
                         return None
                     if not magnet and infohash:
                         from tream.utils.magnet import build_magnet
+
                         magnet = build_magnet(infohash, item["title"])
 
                     return SearchResult(

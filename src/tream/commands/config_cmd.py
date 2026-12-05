@@ -1,3 +1,4 @@
+import argparse
 import json
 import os
 from pathlib import Path
@@ -5,7 +6,6 @@ import subprocess
 import sys
 import tomllib
 from typing import Any
-import typer
 from tream.core.config import (
     get_config_path,
     get_data_dir,
@@ -17,8 +17,6 @@ from tream.core.config import (
 )
 from tream.utils.cache import parse_buffer_size
 from tream.utils.logging import get_console, status
-
-config_app = typer.Typer(name="config", help="Manage tream configuration.")
 
 _ENV_OVERRIDES: dict[str, str] = {
     "TREAM_BUFFER": "playback.buffer",
@@ -121,8 +119,7 @@ def _format_value(value: Any) -> str:
     return str(value)
 
 
-@config_app.command("get")
-def config_get(key: str = typer.Argument(..., help="Config key in 'section.key' format")) -> None:
+def config_get(key: str) -> int:
     """Read a configuration value."""
     cfg = load_config()
     parts = key.split(".", 1)
@@ -134,16 +131,13 @@ def config_get(key: str = typer.Argument(..., help="Config key in 'section.key' 
 
     if val is None:
         status(f"Key '{key}' not found in configuration")
-        raise typer.Exit(code=1)
+        return 1
 
     print(_format_value(val))
+    return 0
 
 
-@config_app.command("set")
-def config_set(
-    key: str = typer.Argument(..., help="Config key in 'section.key' format"),
-    value: str = typer.Argument(..., help="Value to set"),
-) -> None:
+def config_set(key: str, value: str) -> int:
     """Set a configuration value."""
     cfg = load_config()
     parts = key.split(".", 1)
@@ -152,7 +146,7 @@ def config_set(
     error = validate_key(key, parsed)
     if error:
         status(f"refusing to set {key}: {error}")
-        raise typer.Exit(code=1)
+        return 1
 
     if len(parts) == 2:
         section, subkey = parts
@@ -162,20 +156,18 @@ def config_set(
 
     save_config(cfg)
     status(f"set {key} = {_format_value(parsed)}")
+    return 0
 
 
-@config_app.command("show")
-def config_show(
-    as_json: bool = typer.Option(False, "--json", help="Print effective config as JSON"),
-) -> None:
+def config_show(as_json: bool = False) -> int:
     """Show the effective configuration (including environment overrides)."""
     cfg = load_config()
 
     if as_json:
         print(json.dumps(cfg, indent=2, sort_keys=True))
-        return
+        return 0
 
-    from rich.table import Table
+    from tream.utils.ui import Table
 
     table = Table(title="tream :: effective configuration", title_style="bold cyan", header_style="bold")
     table.add_column("Key", style="cyan", no_wrap=True)
@@ -190,10 +182,10 @@ def config_show(
     console = get_console()
     console.print(table)
     console.print(f"[dim]file: {get_config_path()}[/dim]")
+    return 0
 
 
-@config_app.command("path")
-def config_paths() -> None:
+def config_paths() -> int:
     """Print all tream file and directory locations."""
     import platformdirs
 
@@ -208,10 +200,10 @@ def config_paths() -> None:
     width = max(len(label) for label, _ in rows)
     for label, path in rows:
         print(f"{label.ljust(width)} : {path}")
+    return 0
 
 
-@config_app.command("edit")
-def config_edit() -> None:
+def config_edit() -> int:
     """Open configuration file in default editor."""
     cfg_path = get_config_path()
     if not cfg_path.exists():
@@ -230,45 +222,38 @@ def config_edit() -> None:
                 editor = "nano"
 
     subprocess.run([editor, str(cfg_path)])
+    return 0
 
 
-@config_app.command("reset")
-def config_reset(
-    yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation prompt"),
-) -> None:
+def config_reset(yes: bool = False) -> int:
     """Restore the configuration file to defaults."""
     if not yes:
-        import questionary
+        from tream.utils.ui import confirm_prompt
 
-        try:
-            confirmed = questionary.confirm(
-                f"Reset {get_config_path()} to defaults?", default=False
-            ).ask()
-        except (KeyboardInterrupt, EOFError):
-            confirmed = False
+        confirmed = confirm_prompt(f"Reset {get_config_path()} to defaults?", default=False)
         if not confirmed:
             status("reset cancelled")
-            raise typer.Exit(code=0)
+            return 0
 
     cfg_path = get_config_path()
     cfg_path.parent.mkdir(parents=True, exist_ok=True)
     cfg_path.write_text(get_default_config_content(), encoding="utf-8")
     status(f"configuration reset to defaults ({cfg_path})")
+    return 0
 
 
-@config_app.command("validate")
-def config_validate() -> None:
+def config_validate() -> int:
     """Validate configuration file syntax and schema."""
     cfg_path = get_config_path()
     if not cfg_path.exists():
         status("configuration file does not exist yet (using defaults)")
-        return
+        return 0
 
     try:
         data = tomllib.loads(cfg_path.read_text(encoding="utf-8"))
     except Exception as err:
         status(f"configuration syntax error: {err}")
-        raise typer.Exit(code=1)
+        return 1
 
     errors: list[str] = []
     for key, value in _flatten(data):
@@ -279,6 +264,66 @@ def config_validate() -> None:
     if errors:
         for error in errors:
             status(f"invalid {error}")
-        raise typer.Exit(code=1)
+        return 1
 
     status("configuration is valid")
+    return 0
+
+
+def _build_config_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="tream config",
+        description="Manage tream configuration.",
+    )
+    sub = parser.add_subparsers(dest="subcommand")
+
+    p_get = sub.add_parser("get", help="Read a configuration value.", description="Read a configuration value.")
+    p_get.add_argument("key", help="Config key in 'section.key' format")
+
+    p_set = sub.add_parser("set", help="Set a configuration value.", description="Set a configuration value.")
+    p_set.add_argument("key", help="Config key in 'section.key' format")
+    p_set.add_argument("value", help="Value to set")
+
+    p_show = sub.add_parser("show", help="Show effective configuration.", description="Show the effective configuration (including environment overrides).")
+    p_show.add_argument("--json", action="store_true", dest="as_json", help="Print effective config as JSON")
+
+    sub.add_parser("path", help="Print all tream file and directory locations.", description="Print all tream file and directory locations.")
+    sub.add_parser("edit", help="Open configuration file in default editor.", description="Open configuration file in default editor.")
+
+    p_reset = sub.add_parser("reset", help="Restore the configuration file to defaults.", description="Restore the configuration file to defaults.")
+    p_reset.add_argument("-y", "--yes", action="store_true", help="Skip confirmation prompt")
+
+    sub.add_parser("validate", help="Validate configuration file syntax and schema.", description="Validate configuration file syntax and schema.")
+    return parser
+
+
+def config_app(argv: list[str] | None = None) -> int:
+    """Run the `tream config` subcommand CLI and return an exit code."""
+    parser = _build_config_parser()
+    args_list = list(argv) if argv is not None else sys.argv[1:]
+    if not args_list:
+        parser.print_help()
+        return 0
+
+    try:
+        ns = parser.parse_args(args_list)
+    except SystemExit as exc:
+        return exc.code if isinstance(exc.code, int) else 1
+
+    if ns.subcommand == "get":
+        return config_get(ns.key)
+    if ns.subcommand == "set":
+        return config_set(ns.key, ns.value)
+    if ns.subcommand == "show":
+        return config_show(as_json=ns.as_json)
+    if ns.subcommand == "path":
+        return config_paths()
+    if ns.subcommand == "edit":
+        return config_edit()
+    if ns.subcommand == "reset":
+        return config_reset(yes=ns.yes)
+    if ns.subcommand == "validate":
+        return config_validate()
+
+    parser.print_help()
+    return 0

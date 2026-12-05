@@ -1,27 +1,13 @@
+import argparse
 import json
-import sys
 from pathlib import Path
-from typing import Annotated, Optional
-import typer
+import sys
 from tream import __version__
-from tream.commands.config_cmd import config_app
 from tream.utils.logging import init_logging, status
 from tream.utils.magnet import looks_like_torrent_ref
 
-app = typer.Typer(
-    name="tream",
-    help="Fast, frictionless torrent streaming and download tool.",
-    add_completion=False,
-    no_args_is_help=False,
-    # Allow options after the query words, e.g. `tream "dune 2" --buffer 512M`.
-    # `--help` is handled manually so `tream config ... --help` shows the config help.
-    context_settings={"help_option_names": [], "allow_interspersed_args": True},
-)
 
-app.add_typer(config_app, name="config")
-
-
-def _split_providers(values: Optional[list[str]]) -> Optional[list[str]]:
+def _split_providers(values: list[str] | None) -> list[str] | None:
     """Flatten repeated/comma-separated --provider values into a unique list."""
     if not values:
         return None
@@ -36,270 +22,194 @@ def _split_providers(values: Optional[list[str]]) -> Optional[list[str]]:
 
 def _prompt_query() -> str:
     """Interactively ask for a search query when none was given."""
-    import questionary
+    from tream.utils.ui import text_prompt
 
-    try:
-        answer = questionary.text(
-            "Search:", instruction="(movie, series, or anime — Ctrl+C to exit)"
-        ).ask()
-    except (KeyboardInterrupt, EOFError):
-        return ""
+    answer = text_prompt("Search:", instruction="(movie, series, or anime — Ctrl+C to exit)")
     return (answer or "").strip()
 
 
-def _fail(message: str) -> None:
+def _fail(message: str) -> int:
     status(message)
-    raise typer.Exit(code=1)
+    return 1
 
 
-@app.callback(invoke_without_command=True)
-def main(
-    ctx: typer.Context,
-    query_args: Annotated[
-        Optional[list[str]],
-        typer.Argument(help="Search query, magnet/infohash, or command arguments"),
-    ] = None,
-    series: Annotated[
-        bool,
-        typer.Option("-s", "--series", help="Search series, group episodes, pick an episode to stream"),
-    ] = False,
-    download: Annotated[
-        bool,
-        typer.Option("-d", "--download", help="Download torrent files to a folder"),
-    ] = False,
-    history: Annotated[
-        bool,
-        typer.Option("-h", "--history", help="Show watch history and re-stream something"),
-    ] = False,
-    clear: Annotated[
-        bool,
-        typer.Option("--clear", help="Clear watch history (use together with -h)"),
-    ] = False,
-    update: Annotated[
-        bool,
-        typer.Option("-U", "--update", help="Update tream and its dependencies"),
-    ] = False,
-    doctor: Annotated[
-        bool,
-        typer.Option("--doctor", help="Run environment diagnostics (TorrServer, player, providers)"),
-    ] = False,
-    network: Annotated[
-        bool,
-        typer.Option("--network", help="With --doctor: also test connectivity to each provider"),
-    ] = False,
-    list_only: Annotated[
-        bool,
-        typer.Option("-l", "--list", help="Print ranked search results as a table (no prompts)"),
-    ] = False,
-    once: Annotated[
-        bool,
-        typer.Option("--once", help="Exit after playback instead of showing the follow-up menu"),
-    ] = False,
-    magnet: Annotated[
-        Optional[str],
-        typer.Option("--magnet", help="Stream a magnet URI or infohash directly (skips search)"),
-    ] = None,
-    pick: Annotated[
-        Optional[int],
-        typer.Option("--pick", help="Select the Nth ranked result non-interactively (1-based)"),
-    ] = None,
-    season: Annotated[
-        Optional[int],
-        typer.Option("--season", help="With -s: play this season non-interactively"),
-    ] = None,
-    episode: Annotated[
-        Optional[int],
-        typer.Option("--episode", help="With -s: play this episode non-interactively"),
-    ] = None,
-    providers: Annotated[
-        Optional[list[str]],
-        typer.Option("-P", "--provider", help="Only use these providers for this run (repeatable / comma-separated)"),
-    ] = None,
-    min_seeders: Annotated[
-        Optional[int],
-        typer.Option("--min-seeders", help="Hide results with fewer seeders than this"),
-    ] = None,
-    buffer: Annotated[
-        Optional[str],
-        typer.Option("-b", "--buffer", help="Override buffer size for this run (e.g. 512M, 1G)"),
-    ] = None,
-    player: Annotated[
-        Optional[str],
-        typer.Option("-p", "--player", help="Override player for this run (mpv or vlc)"),
-    ] = None,
-    output: Annotated[
-        Optional[Path],
-        typer.Option("-o", "--output", help="With -d: folder to save downloads into"),
-    ] = None,
-    all_files: Annotated[
-        bool,
-        typer.Option("-a", "--all-files", help="With -d: download every file without prompting"),
-    ] = False,
-    overwrite: Annotated[
-        bool,
-        typer.Option("--overwrite", help="With -d: re-download files even if they already exist"),
-    ] = False,
-    as_json: Annotated[
-        bool,
-        typer.Option("--json", help="Output search results or history as JSON (non-interactive)"),
-    ] = False,
-    verbose: Annotated[
-        bool,
-        typer.Option("-v", "--verbose", help="Write debug logs to the cache directory"),
-    ] = False,
-    version: Annotated[
-        bool,
-        typer.Option("-V", "--version", help="Show the tream version and exit"),
-    ] = False,
-    show_help: Annotated[
-        bool,
-        typer.Option("--help", help="Show this message and exit"),
-    ] = False,
-) -> None:
-    if version:
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="tream",
+        description="Fast, frictionless torrent streaming and download tool.",
+        epilog="Subcommands:\n  config    Manage tream configuration (run 'tream config --help')",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        add_help=False,
+    )
+    parser.add_argument(
+        "query_args",
+        nargs="*",
+        help="Search query, magnet/infohash, or command arguments",
+    )
+    parser.add_argument("-s", "--series", action="store_true", help="Search series, group episodes, pick an episode to stream")
+    parser.add_argument("-d", "--download", action="store_true", help="Download torrent files to a folder")
+    parser.add_argument("-h", "--history", action="store_true", help="Show watch history and re-stream something")
+    parser.add_argument("--clear", action="store_true", help="Clear watch history (use together with -h)")
+    parser.add_argument("-U", "--update", action="store_true", help="Update tream and its dependencies")
+    parser.add_argument("--doctor", action="store_true", help="Run environment diagnostics (TorrServer, player, providers)")
+    parser.add_argument("--network", action="store_true", help="With --doctor: also test connectivity to each provider")
+    parser.add_argument("-l", "--list", action="store_true", dest="list_only", help="Print ranked search results as a table (no prompts)")
+    parser.add_argument("--once", action="store_true", help="Exit after playback instead of showing the follow-up menu")
+    parser.add_argument("--magnet", default=None, help="Stream a magnet URI or infohash directly (skips search)")
+    parser.add_argument("--pick", type=int, default=None, help="Select the Nth ranked result non-interactively (1-based)")
+    parser.add_argument("--season", type=int, default=None, help="With -s: play this season non-interactively")
+    parser.add_argument("--episode", type=int, default=None, help="With -s: play this episode non-interactively")
+    parser.add_argument("-P", "--provider", action="append", default=None, dest="providers", help="Only use these providers for this run (repeatable / comma-separated)")
+    parser.add_argument("--min-seeders", type=int, default=None, help="Hide results with fewer seeders than this")
+    parser.add_argument("-b", "--buffer", default=None, help="Override buffer size for this run (e.g. 512M, 1G)")
+    parser.add_argument("-p", "--player", default=None, help="Override player for this run (mpv or vlc)")
+    parser.add_argument("-o", "--output", type=Path, default=None, help="With -d: folder to save downloads into")
+    parser.add_argument("-a", "--all-files", action="store_true", help="With -d: download every file without prompting")
+    parser.add_argument("--overwrite", action="store_true", help="With -d: re-download files even if they already exist")
+    parser.add_argument("--json", action="store_true", dest="as_json", help="Output search results or history as JSON (non-interactive)")
+    parser.add_argument("-v", "--verbose", action="store_true", help="Write debug logs to the cache directory")
+    parser.add_argument("-V", "--version", action="store_true", help="Show the tream version and exit")
+    parser.add_argument("--help", action="store_true", dest="show_help", help="Show this message and exit")
+    return parser
+
+
+def run_cli(argv: list[str] | None = None) -> int:
+    raw_argv = list(argv) if argv is not None else sys.argv[1:]
+
+    if raw_argv and raw_argv[0] == "config":
+        from tream.commands.config_cmd import config_app
+
+        return config_app(raw_argv[1:])
+
+    parser = build_parser()
+    try:
+        ns = parser.parse_intermixed_args(raw_argv)
+    except SystemExit as exc:
+        return exc.code if isinstance(exc.code, int) else 2
+
+    if ns.version:
         print(f"tream {__version__}")
-        raise typer.Exit(code=0)
+        return 0
 
-    if ctx.invoked_subcommand is not None:
-        return
+    if ns.show_help:
+        parser.print_help()
+        return 0
 
-    init_logging(verbose=verbose)
+    init_logging(verbose=ns.verbose)
 
-    args = list(query_args or [])
-
-    # Typer's variadic positional argument swallows subcommand names, so route
-    # `tream config ...` manually to the config CLI.
-    if args and args[0] == "config":
-        delegated = args[1:]
-        if show_help:
-            delegated = delegated + ["--help"]
-        elif not delegated:
-            delegated = ["--help"]
-        try:
-            config_app(delegated)
-        except SystemExit as e:
-            raise typer.Exit(code=e.code if isinstance(e.code, int) else 0)
-        return
-
-    if show_help:
-        print(ctx.get_help())
-        raise typer.Exit(code=0)
-
-    for name, value in (("--pick", pick), ("--season", season), ("--episode", episode)):
+    for name, value in (("--pick", ns.pick), ("--season", ns.season), ("--episode", ns.episode)):
         if value is not None and value < 1:
-            _fail(f"{name} must be 1 or greater")
-    if min_seeders is not None and min_seeders < 0:
-        _fail("--min-seeders must be 0 or greater")
+            return _fail(f"{name} must be 1 or greater")
+    if ns.min_seeders is not None and ns.min_seeders < 0:
+        return _fail("--min-seeders must be 0 or greater")
 
-    provider_override = _split_providers(providers)
+    provider_override = _split_providers(ns.providers)
     if provider_override:
         from tream.core.search import unknown_provider_names
 
         unknown = unknown_provider_names(provider_override)
         if unknown:
-            _fail(f"unknown provider(s): {', '.join(unknown)}")
+            return _fail(f"unknown provider(s): {', '.join(unknown)}")
 
-    if doctor:
+    if ns.doctor:
         from tream.commands.doctor import run_doctor
 
-        raise typer.Exit(code=run_doctor(network=network))
+        return run_doctor(network=ns.network)
 
-    if update:
+    if ns.update:
         from tream.commands.update import run_update
 
-        raise typer.Exit(code=run_update())
+        return run_update()
 
-    if history:
+    if ns.history:
         from tream.commands.history import clear_history, load_history, run_history
 
-        if clear:
+        if ns.clear:
             removed = clear_history()
-            raise typer.Exit(code=0 if removed >= 0 else 1)
-        if as_json:
+            return 0 if removed >= 0 else 1
+        if ns.as_json:
             print(json.dumps(load_history(), indent=2))
-            raise typer.Exit(code=0)
-        raise typer.Exit(
-            code=run_history(
-                buffer_override=buffer, player_override=player, verbose=verbose, once=once
-            )
+            return 0
+        return run_history(
+            buffer_override=ns.buffer,
+            player_override=ns.player,
+            verbose=ns.verbose,
+            once=ns.once,
         )
 
-    if clear:
-        _fail("--clear must be used together with -h/--history")
+    if ns.clear:
+        return _fail("--clear must be used together with -h/--history")
 
-    if not download:
-        if output is not None:
-            _fail("-o/--output can only be used together with -d/--download")
-        if all_files or overwrite:
-            _fail("-a/--all-files and --overwrite can only be used together with -d/--download")
+    if not ns.download:
+        if ns.output is not None:
+            return _fail("-o/--output can only be used together with -d/--download")
+        if ns.all_files or ns.overwrite:
+            return _fail("-a/--all-files and --overwrite can only be used together with -d/--download")
 
-    # Direct magnet / infohash streaming (explicit --magnet, or a lone magnet/hash argument)
-    magnet_ref = magnet
+    args = list(ns.query_args or [])
+    magnet_ref = ns.magnet
     if magnet_ref is None and len(args) == 1 and looks_like_torrent_ref(args[0]):
         magnet_ref = args[0]
         args = []
 
     if magnet_ref is not None:
-        if download:
+        if ns.download:
             from tream.commands.download import download_magnet, resolve_download_target
 
-            query, folder = resolve_download_target(args, explicit=output)
-            rc = download_magnet(
+            query, folder = resolve_download_target(args, explicit=ns.output)
+            return download_magnet(
                 magnet_ref,
                 title=query,
                 target_folder=folder,
-                buffer_override=buffer,
-                all_files=all_files,
-                overwrite=overwrite,
+                buffer_override=ns.buffer,
+                all_files=ns.all_files,
+                overwrite=ns.overwrite,
             )
-            raise typer.Exit(code=rc)
 
         from tream.commands.watch import stream_magnet
 
-        rc = stream_magnet(
+        return stream_magnet(
             magnet_ref,
             title=" ".join(args),
-            is_series=series,
-            buffer_override=buffer,
-            player_override=player,
-            forced_season=season,
-            forced_episode=episode,
-            verbose=verbose,
-            once=once,
+            is_series=ns.series,
+            buffer_override=ns.buffer,
+            player_override=ns.player,
+            forced_season=ns.season,
+            forced_episode=ns.episode,
+            verbose=ns.verbose,
+            once=ns.once,
         )
-        raise typer.Exit(code=rc)
 
     if not args:
         if not sys.stdin.isatty():
-            _fail("no search query provided. Run 'tream --help' for usage.")
+            return _fail("no search query provided. Run 'tream --help' for usage.")
         query = _prompt_query()
         if not query:
-            raise typer.Exit(code=1)
+            return 1
         args = [query]
 
     try:
-        if download:
+        if ns.download:
             from tream.commands.download import resolve_download_target, run_download
 
-            query, folder = resolve_download_target(args, explicit=output)
+            query, folder = resolve_download_target(args, explicit=ns.output)
             if not query:
-                _fail("no search query provided alongside the download folder")
-            rc = run_download(
+                return _fail("no search query provided alongside the download folder")
+            return run_download(
                 query=query,
                 target_folder=folder,
-                buffer_override=buffer,
-                all_files=all_files,
-                overwrite=overwrite,
-                verbose=verbose,
-                pick_index=pick,
+                buffer_override=ns.buffer,
+                all_files=ns.all_files,
+                overwrite=ns.overwrite,
+                verbose=ns.verbose,
+                pick_index=ns.pick,
                 providers=provider_override,
-                min_seeders=min_seeders,
+                min_seeders=ns.min_seeders,
             )
-            raise typer.Exit(code=rc)
 
         query = " ".join(args)
 
-        if as_json:
+        if ns.as_json:
             import asyncio
             from dataclasses import asdict
             from tream.core.config import load_config
@@ -307,40 +217,42 @@ def main(
 
             cfg = load_config()
             results = asyncio.run(
-                search_all(query, cfg, providers_override=provider_override, min_seeders=min_seeders)
+                search_all(query, cfg, providers_override=provider_override, min_seeders=ns.min_seeders)
             )
             print(json.dumps([asdict(r) for r in results], indent=2))
-            raise typer.Exit(code=0)
+            return 0
 
-        if list_only:
+        if ns.list_only:
             from tream.commands.watch import list_results
 
-            raise typer.Exit(
-                code=list_results(query, providers=provider_override, min_seeders=min_seeders)
-            )
+            return list_results(query, providers=provider_override, min_seeders=ns.min_seeders)
 
         from tream.commands.watch import watch_stream
 
-        rc = watch_stream(
+        return watch_stream(
             query=query,
-            is_series=series,
-            buffer_override=buffer,
-            player_override=player,
-            verbose=verbose,
-            pick_index=pick,
-            season=season,
-            episode=episode,
+            is_series=ns.series,
+            buffer_override=ns.buffer,
+            player_override=ns.player,
+            verbose=ns.verbose,
+            pick_index=ns.pick,
+            season=ns.season,
+            episode=ns.episode,
             providers=provider_override,
-            min_seeders=min_seeders,
-            once=once,
+            min_seeders=ns.min_seeders,
+            once=ns.once,
         )
-        raise typer.Exit(code=rc)
     except KeyboardInterrupt:
         from tream.core.torrserver import stop_torrserver
 
         status("\ncleaning up...")
         stop_torrserver()
-        sys.exit(130)
+        return 130
+
+
+def app() -> None:
+    """Console entry point for `tream`."""
+    raise SystemExit(run_cli())
 
 
 if __name__ == "__main__":

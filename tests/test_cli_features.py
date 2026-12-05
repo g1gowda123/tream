@@ -1,18 +1,27 @@
+from contextlib import redirect_stderr, redirect_stdout
+import io
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
-from typer.testing import CliRunner
 
 from tream.commands.download import (
     _partial_path,
     _sort_files_for_selection,
     resolve_download_target,
 )
-from tream.main import app
+from tream.main import run_cli
 from tream.providers.base import SearchResult
 from tream.utils.magnet import looks_like_torrent_ref
 from tream.utils.picker import pick_by_index, sort_results
+
+
+def _invoke_cli(args, runner=run_cli):
+    buf = io.StringIO()
+    with redirect_stdout(buf), redirect_stderr(buf):
+        code = runner(args)
+    return SimpleNamespace(exit_code=code, output=buf.getvalue())
 
 HASH_A = "e36780c888d30e52516fa8a4f02fa5ac143cebb2"
 HASH_B = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -299,38 +308,38 @@ def test_download_file_interrupted_keeps_part(tmp_path, monkeypatch):
 # ---------------------------------------------------------------------------
 
 def test_cli_version():
-    result = CliRunner().invoke(app, ["--version"])
+    result = _invoke_cli(["--version"])
     assert result.exit_code == 0
     assert "tream" in result.output
 
 
 def test_cli_help_routing():
-    root = CliRunner().invoke(app, ["--help"])
+    root = _invoke_cli(["--help"])
     assert root.exit_code == 0
     assert "--download" in root.output
 
-    config_help = CliRunner().invoke(app, ["config", "--help"])
+    config_help = _invoke_cli(["config", "--help"])
     assert config_help.exit_code == 0
     assert "Manage tream configuration" in config_help.output
 
-    get_help = CliRunner().invoke(app, ["config", "get", "--help"])
+    get_help = _invoke_cli(["config", "get", "--help"])
     assert get_help.exit_code == 0
     assert "Read a configuration value" in get_help.output
 
 
 def test_cli_rejects_invalid_pick():
-    result = CliRunner().invoke(app, ["blade runner", "--pick", "0"])
+    result = _invoke_cli(["blade runner", "--pick", "0"])
     assert result.exit_code == 1
 
 
 def test_cli_rejects_unknown_provider():
-    result = CliRunner().invoke(app, ["blade runner", "-P", "notarealprovider"])
+    result = _invoke_cli(["blade runner", "-P", "notarealprovider"])
     assert result.exit_code == 1
     assert "notarealprovider" in result.output
 
 
 def test_cli_clear_without_history_flag():
-    result = CliRunner().invoke(app, ["--clear"])
+    result = _invoke_cli(["--clear"])
     assert result.exit_code == 1
 
 
@@ -340,13 +349,13 @@ def test_cli_history_clear(monkeypatch, tmp_path):
     history_file = tmp_path / "history.json"
     history_file.write_text("[]")
     monkeypatch.setattr(history_mod, "get_history_path", lambda: history_file)
-    result = CliRunner().invoke(app, ["-h", "--clear"])
+    result = _invoke_cli(["-h", "--clear"])
     assert result.exit_code == 0
     assert not history_file.exists()
 
 
 def test_cli_output_requires_download():
-    result = CliRunner().invoke(app, ["movie", "-o", "/tmp/x"])
+    result = _invoke_cli(["movie", "-o", "/tmp/x"])
     assert result.exit_code == 1
 
 
@@ -360,7 +369,7 @@ def _run_config(args, monkeypatch, config):
     saved: dict = {}
     monkeypatch.setattr(config_cmd, "load_config", lambda: json.loads(json.dumps(config)))
     monkeypatch.setattr(config_cmd, "save_config", lambda data: saved.update(data))
-    result = CliRunner().invoke(config_cmd.config_app, args)
+    result = _invoke_cli(args, runner=config_cmd.config_app)
     return result, saved
 
 
@@ -400,7 +409,7 @@ def test_config_validate_flags_bad_provider(monkeypatch, tmp_path):
     cfg_file = tmp_path / "config.toml"
     cfg_file.write_text('[search]\nproviders = ["yts", "bogus"]\n')
     monkeypatch.setattr(config_cmd, "get_config_path", lambda: cfg_file)
-    result = CliRunner().invoke(config_cmd.config_app, ["validate"])
+    result = _invoke_cli(["validate"], runner=config_cmd.config_app)
     assert result.exit_code == 1
     assert "bogus" in result.output
 
@@ -945,3 +954,23 @@ def test_termux_open_url_unwraps_m3u_playlist(tmp_path, monkeypatch):
     runner.play(str(playlist), is_playlist=True)
 
     assert launched == [["termux-open-url", "http://127.0.0.1:8090/stream/ep1.mkv"]]
+
+
+def test_ui_markup_table_and_progress():
+    from tream.utils.ui import ProgressBar, Table, render_markup
+
+    assert render_markup("[bold cyan]tream[/bold cyan] [dim]v1[/dim]", color=False) == "tream v1"
+    assert "\x1b[1;36m" in render_markup("[bold cyan]tream[/bold cyan]", color=True)
+
+    table = Table(title="tream :: test")
+    table.add_column("#", justify="right")
+    table.add_column("Title", max_width=20)
+    table.add_row("1", "Blade Runner 2049")
+    rendered = table.render(term_width=80, color=False)
+    assert "tream :: test" in rendered
+    assert "Blade Runner 2049" in rendered
+
+    buf = io.StringIO()
+    with ProgressBar("downloading movie.mkv", total=100, completed=50, stream=buf) as pb:
+        pb.update(completed=100)
+    assert "100%" in buf.getvalue()

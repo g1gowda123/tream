@@ -73,19 +73,19 @@ def _select_files(files: list[dict[str, Any]], download_all: bool) -> list[dict[
         status(f"no interactive terminal; downloading all {len(files)} files")
         return files
 
-    import questionary
+    from tream.utils.ui import Choice, checkbox, select
 
     ordered = _sort_files_for_selection(files)
     while True:
         try:
-            action = questionary.select(
+            action = select(
                 f"{len(files)} files in this torrent:",
                 choices=[
-                    questionary.Choice(title=f"[Download all {len(files)} files]", value="ALL"),
-                    questionary.Choice(title="[Choose specific files...]", value="PICK"),
-                    questionary.Choice(title="[Cancel download]", value=None),
+                    Choice(title=f"[Download all {len(files)} files]", value="ALL"),
+                    Choice(title="[Choose specific files...]", value="PICK"),
+                    Choice(title="[Cancel download]", value=None),
                 ],
-            ).ask()
+            )
         except (KeyboardInterrupt, EOFError):
             return None
 
@@ -99,14 +99,14 @@ def _select_files(files: list[dict[str, Any]], download_all: bool) -> list[dict[
             rel = str(f.get("path") or f.get("Path") or "Unknown")
             size = int(f.get("length", f.get("Length", 0)))
             choices.append(
-                questionary.Choice(title=f"{rel} ({format_bytes(size)})", value=f, checked=True)
+                Choice(title=f"{rel} ({format_bytes(size)})", value=f, checked=True)
             )
 
         try:
-            picked = questionary.checkbox(
-                "Select files (space to toggle, 'a' to select all, enter to confirm):",
+            picked = checkbox(
+                "Select files:",
                 choices=choices,
-            ).ask()
+            )
         except (KeyboardInterrupt, EOFError):
             picked = None
 
@@ -156,29 +156,13 @@ def _download_file(
     headers = {"Range": f"bytes={existing}-"} if existing > 0 else {}
     timeout = httpx.Timeout(30.0, connect=10.0, read=60.0)
 
-    from rich.progress import (
-        BarColumn,
-        DownloadColumn,
-        Progress,
-        TextColumn,
-        TimeRemainingColumn,
-        TransferSpeedColumn,
-    )
-
-    progress = Progress(
-        TextColumn("[bold]{task.description}"),
-        BarColumn(),
-        DownloadColumn(),
-        TransferSpeedColumn(),
-        TimeRemainingColumn(),
-        console=console,
-    )
+    from tream.utils.ui import ProgressBar
 
     initial = existing
     written = existing
     resumed = existing > 0
     label = f"{'resuming' if resumed else 'downloading'} {Path(rel_path).name}"
-    task_id = progress.add_task(label, total=length if length > 0 else None, completed=existing)
+    progress = ProgressBar(label, total=length if length > 0 else None, completed=existing, stream=console.stream)
 
     try:
         with progress:
@@ -197,7 +181,7 @@ def _download_file(
                     initial = 0
                     written = 0
                     resumed = False
-                    progress.update(task_id, completed=0, description=f"downloading {Path(rel_path).name}")
+                    progress.update(completed=0, description=f"downloading {Path(rel_path).name}")
                     mode = "wb"
                 else:
                     mode = "ab" if initial else "wb"
@@ -205,7 +189,7 @@ def _download_file(
                 if length <= 0:
                     content_length = resp.headers.get("content-length")
                     if content_length and content_length.isdigit():
-                        progress.update(task_id, total=int(content_length) + initial)
+                        progress.update(total=int(content_length) + initial)
 
                 with open(part, mode) as out_fp:
                     for chunk in resp.iter_bytes(chunk_size=_CHUNK_SIZE):
@@ -213,7 +197,7 @@ def _download_file(
                             continue
                         out_fp.write(chunk)
                         written += len(chunk)
-                        progress.update(task_id, completed=written)
+                        progress.update(completed=written)
     except KeyboardInterrupt:
         raise
     except Exception as err:

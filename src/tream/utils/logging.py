@@ -2,9 +2,9 @@ from contextlib import contextmanager
 import logging
 from pathlib import Path
 import sys
+import threading
 from typing import Generator
-import platformdirs
-from rich.console import Console
+from tream.utils.ui import _BRAILLE_SPINNER, Console
 
 _stderr_console = Console(stderr=True, highlight=False)
 _logger = logging.getLogger("tream")
@@ -23,8 +23,31 @@ def status(msg: str) -> None:
 @contextmanager
 def spinner(msg: str) -> Generator[None, None, None]:
     """Show a transient spinner on stderr while an operation executes."""
-    with _stderr_console.status(msg, spinner="dots"):
+    stream = sys.stderr
+    if not (hasattr(stream, "isatty") and stream.isatty()):
         yield
+        return
+
+    stop = threading.Event()
+
+    def _spin() -> None:
+        idx = 0
+        while not stop.is_set():
+            frame = _BRAILLE_SPINNER[idx % len(_BRAILLE_SPINNER)]
+            stream.write(f"\r\x1b[2K{frame} {msg}")
+            stream.flush()
+            idx += 1
+            stop.wait(0.08)
+
+    thread = threading.Thread(target=_spin, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        thread.join(timeout=0.3)
+        stream.write("\r\x1b[2K")
+        stream.flush()
 
 
 def init_logging(verbose: bool = False) -> logging.Logger:
@@ -33,6 +56,8 @@ def init_logging(verbose: bool = False) -> logging.Logger:
     _logger.handlers.clear()
 
     if verbose:
+        import platformdirs
+
         log_dir = Path(platformdirs.user_cache_dir("tream")) / "logs"
         log_dir.mkdir(parents=True, exist_ok=True)
         log_file = log_dir / "tream.log"

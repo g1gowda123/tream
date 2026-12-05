@@ -2,7 +2,7 @@
 
 Fast, frictionless torrent streaming and downloading from the terminal.
 
-Inspired by the simplicity of `ani-cli`, **tream** searches torrent indexers concurrently, lets you pick a release in a clean terminal UI, and streams straight into **MPV** or **VLC** via **TorrServer**—no browser, no ads, no disk clutter, and pure-Python dependencies.
+Inspired by the simplicity of `ani-cli`, **tream** searches torrent indexers concurrently, lets you pick a release in a clean terminal UI, and streams straight into **MPV** or **VLC** via **TorrServer**—no browser, no ads, no disk clutter, and a tiny pure-Python footprint (~3.5 MB total with only `httpx`, `platformdirs`, and `tomli-w`).
 
 ### Features
 - **Concurrent search**: YTS, Apibay, Nyaa, 1337x (opt-in via config or `-P`), and custom Torznab (Jackett/Prowlarr)

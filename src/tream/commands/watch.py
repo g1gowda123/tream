@@ -580,15 +580,15 @@ def _select_episode(
 
     chosen_season = season_keys[0]
     if len(season_keys) > 1:
-        import questionary
+        from tream.utils.ui import Choice, select
 
         season_choices = [
-            questionary.Choice(title=f"Season {s} ({len(seasons[s])} episodes)", value=s)
+            Choice(title=f"Season {s} ({len(seasons[s])} episodes)", value=s)
             for s in season_keys
         ]
-        season_choices.append(questionary.Choice(title="[Cancel]", value=None))
+        season_choices.append(Choice(title="[Cancel]", value=None))
         try:
-            s_ans = questionary.select("Select season:", choices=season_choices).ask()
+            s_ans = select("Select season:", choices=season_choices)
         except (KeyboardInterrupt, EOFError):
             return None
         if s_ans is None:
@@ -617,18 +617,18 @@ def _prompt_episode(
     chosen_season: int,
     resume_state: dict[str, Any] | None,
 ) -> EpisodeInfo | None:
-    import questionary
+    from tream.utils.ui import Choice, select
 
     ep_choices: list[Any] = [
-        questionary.Choice(title=_episode_label(ep, resume_state), value=ep) for ep in episodes
+        Choice(title=_episode_label(ep, resume_state), value=ep) for ep in episodes
     ]
-    ep_choices.append(questionary.Choice(title="[Cancel]", value=None))
+    ep_choices.append(Choice(title="[Cancel]", value=None))
 
     try:
-        selected_ep = questionary.select(
+        selected_ep = select(
             f"Select episode (Season {chosen_season}):",
             choices=ep_choices,
-        ).ask()
+        )
     except (KeyboardInterrupt, EOFError):
         return None
     return selected_ep
@@ -639,17 +639,17 @@ def _prompt_episode_flat(
     resume_state: dict[str, Any] | None,
 ) -> EpisodeInfo | None:
     """One episode list spanning all seasons, with separators per season."""
-    import questionary
+    from tream.utils.ui import Choice, Separator, select
 
     choices: list[Any] = []
     for season_num in sorted(seasons):
-        choices.append(questionary.Separator(f"── Season {season_num} ──"))
+        choices.append(Separator(f"── Season {season_num} ──"))
         for ep in seasons[season_num]:
-            choices.append(questionary.Choice(title=_episode_label(ep, resume_state), value=ep))
-    choices.append(questionary.Choice(title="[Cancel]", value=None))
+            choices.append(Choice(title=_episode_label(ep, resume_state), value=ep))
+    choices.append(Choice(title="[Cancel]", value=None))
 
     try:
-        selected_ep = questionary.select("Select episode:", choices=choices).ask()
+        selected_ep = select("Select episode:", choices=choices)
     except (KeyboardInterrupt, EOFError):
         return None
     return selected_ep
@@ -663,7 +663,7 @@ def _post_play_menu(
     current_ep: EpisodeInfo | None = None,
 ) -> tuple[str, EpisodeInfo | None]:
     """Ask what to do after playback ends. Returns (action, target_episode)."""
-    import questionary
+    from tream.utils.ui import Choice, select
 
     if final_pos > 5.0:
         what = current_ep.display_name if current_ep else title
@@ -671,18 +671,18 @@ def _post_play_menu(
     else:
         resume_label = "Play again from start"
 
-    choices: list[Any] = [questionary.Choice(title=resume_label, value=(ACTION_RESUME, None))]
+    choices: list[Any] = [Choice(title=resume_label, value=(ACTION_RESUME, None))]
     if next_ep is not None:
         choices.append(
-            questionary.Choice(title=f"Next episode: {next_ep.display_name}", value=(ACTION_NEXT, next_ep))
+            Choice(title=f"Next episode: {next_ep.display_name}", value=(ACTION_NEXT, next_ep))
         )
     if allow_result_loop:
-        choices.append(questionary.Choice(title="Pick another result", value=(ACTION_BACK, None)))
-    choices.append(questionary.Choice(title="New search", value=(ACTION_NEW_SEARCH, None)))
-    choices.append(questionary.Choice(title="Quit tream", value=(ACTION_QUIT, None)))
+        choices.append(Choice(title="Pick another result", value=(ACTION_BACK, None)))
+    choices.append(Choice(title="New search", value=(ACTION_NEW_SEARCH, None)))
+    choices.append(Choice(title="Quit tream", value=(ACTION_QUIT, None)))
 
     try:
-        selection = questionary.select("Playback finished — what next?", choices=choices).ask()
+        selection = select("Playback finished — what next?", choices=choices)
     except (KeyboardInterrupt, EOFError):
         return ACTION_QUIT, None
 
@@ -692,12 +692,9 @@ def _post_play_menu(
 
 
 def _prompt_query_again(previous: str) -> str:
-    import questionary
+    from tream.utils.ui import text_prompt
 
-    try:
-        answer = questionary.text("Search:", default=previous).ask()
-    except (KeyboardInterrupt, EOFError):
-        return ""
+    answer = text_prompt("Search:", default=previous)
     return (answer or "").strip()
 
 
