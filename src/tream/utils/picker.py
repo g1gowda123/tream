@@ -8,6 +8,7 @@ from tream.utils.logging import get_console, status
 SORT_MODES: dict[str, str] = {
     "seeders": "Most seeders",
     "size": "Largest size",
+    "size_asc": "Smallest size",
     "quality": "Best resolution",
     "title": "Title (A-Z)",
 }
@@ -41,6 +42,9 @@ def sort_results(results: list[SearchResult], mode: str = "seeders") -> list[Sea
         )
     if mode == "size":
         return sorted(results, key=lambda r: (r.size, r.seeders), reverse=True)
+    if mode == "size_asc":
+        # Push unknown (0 B) sizes to the end, then sort smallest -> largest (more seeders breaks ties)
+        return sorted(results, key=lambda r: (r.size <= 0, r.size, -r.seeders))
     return sorted(results, key=lambda r: (r.seeders, r.size), reverse=True)
 
 

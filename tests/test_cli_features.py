@@ -104,10 +104,16 @@ def test_pick_by_index_out_of_range():
 def test_sort_results_modes():
     low = _result("low", seeders=1, size=2048, quality="720P")
     high = _result("high", seeders=50, size=1024, quality="2160P")
+    unknown_size = _result("unknown", seeders=100, size=0, quality="1080P")
     original = [low, high]
 
     assert sort_results([low, high], "seeders")[0] is high
     assert sort_results([low, high], "size")[0] is low
+    assert [r.title for r in sort_results([low, unknown_size, high], "size_asc")] == [
+        "high",
+        "low",
+        "unknown",
+    ]
     assert sort_results([low, high], "quality")[0] is high
     assert sort_results([low, high], "title")[0] is high  # "high" < "low" alphabetically
     assert original == [low, high]  # input order must not be mutated
