@@ -229,21 +229,30 @@ class TorrServerClient:
         """Configure TorrServer memory cache and network settings."""
         url = f"{self.base_url}/settings"
         clamped_preload = max(0, min(100, int(preload_cache)))
-        payload = {
-            "action": "set",
-            "sets": {
-                "CacheSize": buffer_bytes,
-                "PreloadCache": clamped_preload,
-                "ConnectionsLimit": connections_limit,
-                "UseDisk": False,
-                "DisableDHT": not enable_dht,
-                "ReaderReadAHead": reader_read_ahead,
-                "ResponsiveMode": responsive_mode,
-            },
+        overrides: dict[str, Any] = {
+            "CacheSize": buffer_bytes,
+            "PreloadCache": clamped_preload,
+            "ConnectionsLimit": connections_limit,
+            "UseDisk": False,
+            "DisableDHT": not enable_dht,
+            "ReaderReadAHead": reader_read_ahead,
+            "ResponsiveMode": responsive_mode,
         }
 
         try:
-            resp = self._http().post(url, json=payload)
+            http = self._http()
+            current: dict[str, Any] = {}
+            try:
+                get_resp = http.post(url, json={"action": "get"})
+                if get_resp.status_code == 200:
+                    data = get_resp.json()
+                    if isinstance(data, dict):
+                        current = data
+            except Exception:
+                pass
+
+            payload = {"action": "set", "sets": {**current, **overrides}}
+            resp = http.post(url, json=payload)
             return resp.status_code == 200
         except Exception as err:
             get_logger().warning("Failed to configure TorrServer settings: %s", err)

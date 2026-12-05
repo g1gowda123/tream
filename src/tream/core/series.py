@@ -54,47 +54,18 @@ def parse_episode(filename: str, file_id: int = 0, size: int = 0) -> EpisodeInfo
     episode = 1
     matched = False
 
-    # Check S01E01
-    m1 = _PATTERNS[0].search(name_without_ext)
-    if m1:
-        season = int(m1.group(1))
-        episode = int(m1.group(2))
-        matched = True
-    else:
-        # Check 1x01
-        m2 = _PATTERNS[1].search(name_without_ext)
-        if m2:
-            season = int(m2.group(1))
-            episode = int(m2.group(2))
-            matched = True
+    for idx, pattern in enumerate(_PATTERNS):
+        match = pattern.search(name_without_ext)
+        if not match:
+            continue
+        if idx < 3:
+            season = int(match.group(1))
+            episode = int(match.group(2))
         else:
-            # Check Season X Episode Y
-            m3 = _PATTERNS[2].search(name_without_ext)
-            if m3:
-                season = int(m3.group(1))
-                episode = int(m3.group(2))
-                matched = True
-            else:
-                # Check Ep 01 / Episode 01
-                m4 = _PATTERNS[3].search(name_without_ext)
-                if m4:
-                    season = 1
-                    episode = int(m4.group(1))
-                    matched = True
-                else:
-                    # Check E01
-                    m5 = _PATTERNS[4].search(name_without_ext)
-                    if m5:
-                        season = 1
-                        episode = int(m5.group(1))
-                        matched = True
-                    else:
-                        # Check Anime format: - 01
-                        m6 = _PATTERNS[5].search(name_without_ext)
-                        if m6:
-                            season = 1
-                            episode = int(m6.group(1))
-                            matched = True
+            season = 1
+            episode = int(match.group(1))
+        matched = True
+        break
 
     if not matched:
         return None
@@ -220,13 +191,19 @@ def save_resume_position(
     path.parent.mkdir(parents=True, exist_ok=True)
     data = load_resume_data()
 
-    data[infohash.lower()] = {
+    key = infohash.lower()
+    data.pop(key, None)
+    data[key] = {
         "season": season,
         "episode": episode,
         "file_id": file_id,
         "timestamp": timestamp,
         "title": title,
     }
+    if len(data) > 200:
+        # Trim oldest entries while preserving insertion order
+        trimmed = dict(list(data.items())[-200:])
+        data = trimmed
 
     try:
         path.write_text(json.dumps(data, indent=2), encoding="utf-8")

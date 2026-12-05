@@ -205,7 +205,10 @@ class _TerminalKeyListener(threading.Thread):
         import tty
 
         fd = sys.stdin.fileno()
-        old_settings = termios.tcgetattr(fd)
+        try:
+            old_settings = termios.tcgetattr(fd)
+        except Exception:
+            return
 
         def _read_key() -> str:
             try:

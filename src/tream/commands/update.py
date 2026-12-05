@@ -56,6 +56,12 @@ def run_update() -> int:
         if res.returncode != 0:
             status(f"pipx upgrade failed: {res.stderr.strip()}")
             return 1
+    elif "uv/tools" in sys.prefix.replace("\\", "/"):
+        status("uv tool installation detected, upgrading tream...")
+        res = subprocess.run(["uv", "tool", "upgrade", "tream"], capture_output=True, text=True)
+        if res.returncode != 0:
+            status(f"uv tool upgrade failed: {res.stderr.strip()}")
+            return 1
     else:
         status("pip installation detected, upgrading package...")
         pip_cmd = [sys.executable, "-m", "pip", "install", "--upgrade", _GIT_URL]

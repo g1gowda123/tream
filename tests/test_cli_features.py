@@ -839,15 +839,20 @@ def test_torrserver_configure_settings_defaults_and_client_reuse(monkeypatch):
         status_code = 200
         text = "ok"
 
+        def __init__(self, data):
+            self._data = data
+
         def json(self):
-            return {}
+            return self._data
 
     class _FakeHTTPClient:
         is_closed = False
 
         def post(self, url, json=None, **kwargs):
             posted.append({"url": url, "json": json})
-            return _Resp()
+            if isinstance(json, dict) and json.get("action") == "get":
+                return _Resp({"RetrackersMode": 1, "EnableLPD": True, "CacheSize": 67108864})
+            return _Resp({})
 
         def close(self):
             self.is_closed = True
@@ -860,10 +865,14 @@ def test_torrserver_configure_settings_defaults_and_client_reuse(monkeypatch):
     client.get_torrent(HASH_A)
     client.close()
 
-    sets = posted[0]["json"]["sets"]
+    assert posted[0]["json"]["action"] == "get"
+    sets = posted[1]["json"]["sets"]
     assert sets["PreloadCache"] == 0
     assert sets["ResponsiveMode"] is True
-    assert len(posted) == 2
+    assert sets["CacheSize"] == 128 * 1024 * 1024
+    assert sets["RetrackersMode"] == 1  # existing TorrServer defaults preserved
+    assert sets["EnableLPD"] is True
+    assert len(posted) == 3
     assert fake_http.is_closed is True
 
 
@@ -957,10 +966,12 @@ def test_termux_open_url_unwraps_m3u_playlist(tmp_path, monkeypatch):
 
 
 def test_ui_markup_table_and_progress():
-    from tream.utils.ui import ProgressBar, Table, render_markup
+    from tream.utils.ui import ProgressBar, Table, _clip_line, render_markup
 
     assert render_markup("[bold cyan]tream[/bold cyan] [dim]v1[/dim]", color=False) == "tream v1"
     assert "\x1b[1;36m" in render_markup("[bold cyan]tream[/bold cyan]", color=True)
+    assert _clip_line("hello\nworld", 20) == "hello world"
+    assert _clip_line("abcdefghij", 6) == "abcde…"
 
     table = Table(title="tream :: test")
     table.add_column("#", justify="right")
@@ -974,3 +985,22 @@ def test_ui_markup_table_and_progress():
     with ProgressBar("downloading movie.mkv", total=100, completed=50, stream=buf) as pb:
         pb.update(completed=100)
     assert "100%" in buf.getvalue()
+
+
+def test_update_detects_uv_tool_env(monkeypatch):
+    from tream.commands import update as upd
+
+    ran: list[list[str]] = []
+
+    class _Res:
+        returncode = 0
+        stdout = ""
+        stderr = ""
+
+    monkeypatch.setattr(upd, "_detect_git_repo", lambda: None)
+    monkeypatch.setattr(upd.sys, "prefix", "/home/user/.local/share/uv/tools/tream")
+    monkeypatch.setattr(upd.sys, "executable", "/home/user/.local/share/uv/tools/tream/bin/python")
+    monkeypatch.setattr(upd.subprocess, "run", lambda cmd, **kw: ran.append(cmd) or _Res())
+
+    assert upd.run_update() == 0
+    assert ran == [["uv", "tool", "upgrade", "tream"]]

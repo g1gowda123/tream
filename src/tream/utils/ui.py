@@ -312,15 +312,32 @@ class Separator:
         self.value = None
 
 
+def _clip_line(text: str, max_len: int) -> str:
+    """Collapse newlines and truncate plain text cleanly with an ellipsis."""
+    clean = " ".join(text.splitlines()).strip()
+    if len(clean) <= max_len:
+        return clean
+    if max_len <= 1:
+        return clean[:max_len]
+    return clean[: max_len - 1] + "…"
+
+
 def _read_ui_key() -> str:
-    """Read one keypress (including arrow keys) on Unix or Windows."""
+    """Read one keypress (including arrow/page keys) on Unix or Windows."""
     if sys.platform == "win32":
         import msvcrt
 
         ch = msvcrt.getwch()
         if ch in ("\x00", "\xe0"):
             ext = msvcrt.getwch()
-            return {"H": "UP", "P": "DOWN"}.get(ext, "")
+            return {
+                "H": "UP",
+                "P": "DOWN",
+                "I": "PGUP",
+                "Q": "PGDN",
+                "G": "HOME",
+                "O": "END",
+            }.get(ext, "")
         if ch == "\x03":
             raise KeyboardInterrupt
         if ch in ("\r", "\n"):
@@ -351,7 +368,7 @@ def _read_ui_key() -> str:
             if not ready:
                 return "ESC"
             seq = os.read(fd, 1)
-            if seq == b"[":
+            if seq in (b"[", b"O"):
                 ready2, _, _ = select.select([fd], [], [], 0.03)
                 if ready2:
                     tail = os.read(fd, 1)
@@ -359,6 +376,15 @@ def _read_ui_key() -> str:
                         return "UP"
                     if tail == b"B":
                         return "DOWN"
+                    if tail == b"H":
+                        return "HOME"
+                    if tail == b"F":
+                        return "END"
+                    if tail in (b"1", b"4", b"5", b"6"):
+                        ready3, _, _ = select.select([fd], [], [], 0.03)
+                        if ready3:
+                            os.read(fd, 1)
+                        return {b"1": "HOME", b"4": "END", b"5": "PGUP", b"6": "PGDN"}[tail]
             return "ESC"
         return raw.decode("utf-8", errors="ignore")
     finally:
@@ -380,10 +406,13 @@ def _interactive_menu(
     out = sys.stderr
     color = _supports_color(out)
 
-    def _move(delta: int) -> None:
+    def _move(delta: int, wrap: bool = True) -> None:
         nonlocal cursor
         pos = selectable.index(cursor)
-        cursor = selectable[(pos + delta) % len(selectable)]
+        if wrap:
+            cursor = selectable[(pos + delta) % len(selectable)]
+        else:
+            cursor = selectable[max(0, min(len(selectable) - 1, pos + delta))]
 
     rendered_lines = 0
 
@@ -394,7 +423,7 @@ def _interactive_menu(
 
         term_size = shutil.get_terminal_size((100, 24))
         max_rows = max(5, term_size.lines - 4)
-        max_cols = max(30, term_size.columns - 2)
+        max_cols = max(24, term_size.columns - 2)
 
         start = 0
         if len(items) > max_rows:
@@ -404,27 +433,29 @@ def _interactive_menu(
 
         lines: list[str] = []
         hint = " (↑/↓ move, space toggle, a all, enter confirm)" if multi else ""
-        q_mark = "\x1b[36m?\x1b[0m " if color else "? "
-        lines.append(f"{q_mark}\x1b[1m{prompt}\x1b[0m{hint}" if color else f"{q_mark}{prompt}{hint}")
+        header_text = _clip_line(f"{prompt}{hint}", max_cols - 2)
+        if color:
+            lines.append(f"\x1b[36m?\x1b[0m \x1b[1m{header_text}\x1b[0m")
+        else:
+            lines.append(f"? {header_text}")
 
         for offset, item in enumerate(window):
             idx = start + offset
             if isinstance(item, Separator) or item.disabled:
-                label = item.title[:max_cols]
+                label = _clip_line(item.title, max_cols - 2)
                 lines.append(f"\x1b[2m  {label}\x1b[0m" if color else f"  {label}")
                 continue
 
             is_cur = idx == cursor
-            pointer = ("\x1b[36m❯\x1b[0m" if color else ">") if is_cur else " "
-            if multi:
-                box = "[x]" if idx in checked else "[ ]"
-                text = f"{pointer} {box} {item.title}"
+            raw_label = f"{'[x]' if idx in checked else '[ ]'} {item.title}" if multi else item.title
+            label = _clip_line(raw_label, max_cols - 2)
+            if is_cur:
+                if color:
+                    lines.append(f"\x1b[1;36m❯\x1b[0m \x1b[1m{label}\x1b[0m")
+                else:
+                    lines.append(f"> {label}")
             else:
-                text = f"{pointer} {item.title}"
-            text = text[:max_cols]
-            if is_cur and color:
-                text = f"\x1b[1m{text}\x1b[0m"
-            lines.append(text)
+                lines.append(f"  {label}")
 
         out.write("\n".join(lines) + "\n")
         out.flush()
@@ -440,6 +471,14 @@ def _interactive_menu(
                 _move(-1)
             elif key in ("DOWN", "j"):
                 _move(1)
+            elif key == "PGUP":
+                _move(-10, wrap=False)
+            elif key == "PGDN":
+                _move(10, wrap=False)
+            elif key == "HOME":
+                cursor = selectable[0]
+            elif key == "END":
+                cursor = selectable[-1]
             elif multi and key == " ":
                 if cursor in checked:
                     checked.remove(cursor)
