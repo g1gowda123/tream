@@ -2,7 +2,7 @@
 
 Stream and download torrents straight from your terminal.
 
-`tream` searches torrent indexers concurrently, lets you pick a release in a keyboard-driven terminal menu, and streams it directly into **MPV** or **VLC** via **TorrServer** — in RAM, with no browser or disk clutter. Pure-Python (~3.5 MB installed).
+`tream` searches torrent indexers concurrently, lets you pick a release in a keyboard-driven terminal menu, and streams it directly into **MPV** or **VLC** via **TorrServer** — in RAM, with no browser or disk clutter.
 
 ## Features
 
