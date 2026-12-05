@@ -7,6 +7,7 @@ from tream.utils.logging import get_console, status
 
 SORT_MODES: dict[str, str] = {
     "seeders": "Most seeders",
+    "stable": "Best throughput / most stable",
     "size": "Largest size",
     "size_asc": "Smallest size",
     "quality": "Best resolution",
@@ -30,8 +31,21 @@ def quality_rank(quality: str) -> int:
     return 0
 
 
+def throughput_score(result: SearchResult) -> float:
+    """Estimate streaming stability from seeder count, swarm congestion, and required bitrate/size."""
+    if result.seeders <= 0:
+        return -1.0
+    seeders = float(result.seeders)
+    leechers = float(max(0, result.leechers))
+    swarm_health = seeders / (seeders + leechers)
+    size_gb = (result.size / (1024**3)) if result.size > 0 else 4.0
+    return math.sqrt(seeders) * swarm_health / math.sqrt(max(size_gb, 0.3))
+
+
 def sort_results(results: list[SearchResult], mode: str = "seeders") -> list[SearchResult]:
     """Sort search results by the given mode without mutating the input list."""
+    if mode == "stable":
+        return sorted(results, key=lambda r: (throughput_score(r), r.seeders), reverse=True)
     if mode == "title":
         return sorted(results, key=lambda r: (r.title.lower(), r.seeders), reverse=False)
     if mode == "quality":

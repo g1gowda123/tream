@@ -119,6 +119,35 @@ def test_sort_results_modes():
     assert original == [low, high]  # input order must not be mutated
 
 
+def test_sort_results_stable_throughput():
+    congested_huge = SearchResult(
+        title="huge-congested",
+        magnet=f"magnet:?xt=urn:btih:{HASH_A}",
+        infohash=HASH_A,
+        size=10 * 1024**3,
+        seeders=40,
+        leechers=200,
+        provider="test",
+        quality="2160P",
+        category="Movies",
+    )
+    healthy_compact = SearchResult(
+        title="healthy-compact",
+        magnet=f"magnet:?xt=urn:btih:{HASH_B}",
+        infohash=HASH_B,
+        size=int(1.5 * 1024**3),
+        seeders=30,
+        leechers=2,
+        provider="test",
+        quality="1080P",
+        category="Movies",
+    )
+    dead = _result("dead", seeders=0, size=500 * 1024**2)
+
+    ordered = sort_results([dead, congested_huge, healthy_compact], "stable")
+    assert [r.title for r in ordered] == ["healthy-compact", "huge-congested", "dead"]
+
+
 def test_quality_rank_orders_resolutions():
     from tream.utils.picker import quality_rank
 

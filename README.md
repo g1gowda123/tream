@@ -98,7 +98,7 @@ tream
 # ? Search: severance
 ```
 
-The picker supports paging (`[>> Next Page]`), **resolution filtering**, and **sorting** (seeders, largest/smallest size, best resolution, title) without leaving the prompt.
+The picker supports paging (`[>> Next Page]`), **resolution filtering**, and **sorting** (seeders, best throughput/stability, largest/smallest size, best resolution, title) without leaving the prompt.
 
 ### 2. Stream Series & Anime with Episode Grouping (`-s`)
 Automatically detect seasons and episodes (e.g. `S01E01`, `1x01`, `Ep 01`, `Show - 01`), pick your episode, and auto-advance playback across the season. Episodes you started before show a `(resume 12:34)` marker:
