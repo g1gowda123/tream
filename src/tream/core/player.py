@@ -292,7 +292,17 @@ class PlayerRunner:
         elif "vlc" in player_name:
             return self._play_vlc(stream_url, is_playlist)
         else:
-            cmd = [self.player_binary, stream_url]
+            target = stream_url
+            if is_playlist and player_name == "termux-open-url":
+                try:
+                    for line in Path(stream_url).read_text(encoding="utf-8").splitlines():
+                        line = line.strip()
+                        if line and not line.startswith("#"):
+                            target = line
+                            break
+                except OSError:
+                    pass
+            cmd = [self.player_binary, target]
             proc = subprocess.Popen(cmd)
             proc.wait()
             return 0.0

@@ -1,76 +1,84 @@
 # tream
 
-Fast, frictionless torrent streaming and download tool from the terminal.
+Fast, frictionless torrent streaming and downloading from the terminal.
 
-Inspired by the simplicity of `ani-cli`, **tream** lets you search indexers concurrently, select a result with an interactive picker, and stream it immediately in MPV or VLC—or download it to disk with live progress. TorrServer lifecycle, memory buffer sizing, series/episode playlist grouping, resumable downloads, and playback resume are all handled under the hood. When the player closes you get a follow-up menu (resume, next episode, pick another result, new search) so you never re-search from scratch.
+Inspired by the simplicity of `ani-cli`, **tream** searches torrent indexers concurrently, lets you pick a release in a clean terminal UI, and streams straight into **MPV** or **VLC** via **TorrServer**—no browser, no ads, no disk clutter, and pure-Python dependencies.
+
+### Features
+- **Concurrent search**: YTS, Apibay, Nyaa, 1337x (opt-in via config or `-P`), and custom Torznab (Jackett/Prowlarr)
+- **Interactive picker**: pagination, resolution filtering (`2160P`/`1080P`/`720P`), and sorting (seeders, size, quality, title)
+- **Series & anime mode (`-s`)**: auto-groups seasons/episodes, builds MPV playlists with auto-advance, and tracks `(resume MM:SS)` per torrent
+- **Live terminal controls**: control MPV (`n`/`p`/`q`/`Space`/arrows) straight from the terminal without focusing the video window
+- **Session follow-up menu**: resume, jump to next episode, pick another result, or start a new search without restarting TorrServer
+- **Resumable downloads (`-d`)**: downloads to `.part` files with HTTP `Range` resume and multi-file selection
+- **Scripting ready**: `--list`, `--pick N`, `--json`, `--magnet`, `--once`, and `--doctor` diagnostics
 
 ---
 
 ## Installation
 
-### Prerequisites
-
-You need **MPV** (or **VLC**) and **TorrServer** on your system.
+### Platform Setup (Player + TorrServer + tream)
 
 - **Arch Linux / CachyOS**:
   ```bash
-  sudo pacman -S mpv
-  # TorrServer is in the AUR (torrserver-bin):
-  paru -S torrserver-bin
-  # (or: yay -S torrserver-bin)
+  sudo pacman -S mpv python-pipx
+  paru -S torrserver-bin   # or: yay -S torrserver-bin
+  pipx install git+https://github.com/g1gowda123/tream.git
   ```
 - **Ubuntu / Debian**:
   ```bash
-  sudo apt install mpv
-  # Download TorrServer release from https://github.com/YouROK/TorrServer/releases
+  sudo apt update && sudo apt install -y mpv pipx curl
+  mkdir -p ~/.local/bin
+  curl -L -o ~/.local/bin/torrserver https://github.com/YouROK/TorrServer/releases/latest/download/TorrServer-linux-amd64
+  chmod +x ~/.local/bin/torrserver
+  pipx ensurepath
+  pipx install git+https://github.com/g1gowda123/tream.git
   ```
+  *(Use `TorrServer-linux-arm64` on ARM64 Linux, and restart your shell if `~/.local/bin` wasn't on `PATH` yet.)*
 - **macOS (Homebrew)**:
   ```bash
-  brew install mpv
-  # Download TorrServer Darwin binary from https://github.com/YouROK/TorrServer/releases
+  brew install mpv pipx
+  # Apple Silicon (arm64); for Intel Macs use TorrServer-darwin-amd64 and /usr/local/bin/torrserver
+  curl -L -o /opt/homebrew/bin/torrserver https://github.com/YouROK/TorrServer/releases/latest/download/TorrServer-darwin-arm64
+  chmod +x /opt/homebrew/bin/torrserver
+  pipx install git+https://github.com/g1gowda123/tream.git
   ```
 - **Windows 10/11 (PowerShell)**:
   ```powershell
-  winget install mpv.net
-  # Download TorrServer Windows executable and place in PATH
+  # Install VLC or MPV (mpv.io) and ensure it is on PATH:
+  winget install VideoLAN.VLC
+  # Download TorrServer-windows-amd64.exe from https://github.com/YouROK/TorrServer/releases,
+  # rename it to torrserver.exe, and place it in a folder on your PATH.
+  pipx install git+https://github.com/g1gowda123/tream.git
   ```
 - **Android (Termux)**:
+  1. Install **mpv-android** or **VLC for Android** (from Play Store or F-Droid).
+     > Do **not** `pkg install mpv` inside Termux unless you use Termux:X11 — without Termux `mpv`, `tream` automatically hands streams off to your Android player via `termux-open-url`.
+  2. Run in Termux:
+     ```bash
+     pkg update && pkg upgrade -y
+     pkg install -y python git termux-tools curl
+     curl -L -o "$PREFIX/bin/torrserver" https://github.com/YouROK/TorrServer/releases/latest/download/TorrServer-android-arm64
+     chmod +x "$PREFIX/bin/torrserver"
+     pip install git+https://github.com/g1gowda123/tream.git
+     ```
+     *(Use `TorrServer-android-arm7` on 32-bit ARM devices. If you already run the TorrServer Android app on port `8090`, you can skip the `curl` step.)*
+
+- **From Local Clone**:
   ```bash
-  pkg install python mpv git
+  git clone https://github.com/g1gowda123/tream.git
+  cd tream
+  pipx install .
   ```
 
-Verify everything with the built-in diagnostics:
+Verify your setup with the built-in diagnostics:
 
 ```bash
 tream --doctor           # checks TorrServer, player, config, providers
 tream --doctor --network # also tests provider connectivity
 ```
 
----
-
-### One-Line Install per Platform
-
-**Linux & macOS (via pipx - recommended)**:
-```bash
-pipx install git+https://github.com/g1gowda123/tream.git
-```
-
-**Windows (PowerShell)**:
-```powershell
-pipx install git+https://github.com/g1gowda123/tream.git
-```
-
-**Android (Termux)**:
-```bash
-pip install git+https://github.com/g1gowda123/tream.git
-```
-
-**From Local Clone**:
-```bash
-git clone https://github.com/g1gowda123/tream.git
-cd tream
-pipx install .
-```
+*(Requires Python 3.11+. Optional extras: `pipx inject tream subliminal` for auto-subtitles, or `pipx inject tream rapidfuzz` for C++-accelerated fuzzy matching.)*
 
 ---
 
@@ -341,7 +349,8 @@ It checks your Python, config, directories, TorrServer binary/startup, media pla
   - Debian/Ubuntu: `sudo apt install mpv`
   - Arch Linux: `sudo pacman -S mpv`
   - macOS: `brew install mpv`
-  - Windows: `winget install mpv.net`
+  - Windows: `winget install VideoLAN.VLC` (or install MPV from `mpv.io` and add it to `PATH`)
+  - Android: install **mpv-android** or **VLC for Android**, and set `tream config set general.player termux-open-url` if Termux's CLI `mpv` is also installed
 - If using an unusual installation directory:
   ```bash
   tream config set general.player /path/to/mpv

@@ -118,7 +118,7 @@ def _check_providers(cfg: dict[str, Any], network: bool) -> list[tuple[str, str,
             else:
                 checks.append(("ok", f"provider '{provider.name}' reachable ({count} results)", ""))
     else:
-        checks.append(("warn", "provider connectivity not tested", "re-run with 'tream doctor --network'"))
+        checks.append(("warn", "provider connectivity not tested", "re-run with 'tream --doctor --network'"))
 
     return checks
 

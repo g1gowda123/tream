@@ -921,3 +921,27 @@ def test_play_movie_session_prewarms_on_fresh_start(monkeypatch):
     )
     assert action == w.ACTION_DONE
     assert prewarmed == ["http://127.0.0.1:8090/stream/fake"]
+
+
+def test_termux_open_url_unwraps_m3u_playlist(tmp_path, monkeypatch):
+    from tream.core import player as p
+
+    playlist = tmp_path / "season.m3u"
+    playlist.write_text("#EXTM3U\n#EXTINF:-1,Ep 1\nhttp://127.0.0.1:8090/stream/ep1.mkv\n", encoding="utf-8")
+
+    launched: list[list[str]] = []
+
+    class _FakeProc:
+        def wait(self):
+            return 0
+
+    def fake_popen(cmd, **kwargs):
+        launched.append(cmd)
+        return _FakeProc()
+
+    monkeypatch.setattr(p.subprocess, "Popen", fake_popen)
+
+    runner = p.PlayerRunner(player_binary="termux-open-url", buffer_bytes=1024, title="Show")
+    runner.play(str(playlist), is_playlist=True)
+
+    assert launched == [["termux-open-url", "http://127.0.0.1:8090/stream/ep1.mkv"]]

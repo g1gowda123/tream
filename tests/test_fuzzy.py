@@ -41,3 +41,16 @@ def test_fuzzy_filter_empty_query():
     candidates = ["Movie A", "Movie B"]
     results = fuzzy_filter("", candidates)
     assert len(results) == 2
+
+
+def test_pure_python_fuzzy_fallback(monkeypatch):
+    from tream.utils import fuzzy as fuzzy_mod
+
+    monkeypatch.setattr(fuzzy_mod, "_fuzz", None)
+
+    assert fuzzy_mod.fuzzy_score("blade runner", "Blade Runner 2049") >= 95.0
+    typo_score = fuzzy_mod.fuzzy_score("bladerunr", "Blade Runner (1982)")
+    unrelated_score = fuzzy_mod.fuzzy_score("avatar", "The Godfather")
+    assert typo_score >= 60.0
+    assert unrelated_score < 50.0
+    assert typo_score > unrelated_score + 20.0

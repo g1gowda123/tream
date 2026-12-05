@@ -1,7 +1,46 @@
-from typing import Any, Callable, TypeVar
-from rapidfuzz import fuzz
+from difflib import SequenceMatcher
+import re
+from typing import Callable, TypeVar
+
+try:
+    from rapidfuzz import fuzz as _fuzz  # type: ignore[import-not-found]
+except ImportError:
+    _fuzz = None
 
 T = TypeVar("T")
+_TOKEN_RE = re.compile(r"\w+")
+
+
+def _pure_fuzzy_score(q: str, c: str) -> float:
+    """Stdlib fallback scorer when rapidfuzz is not installed."""
+    base = SequenceMatcher(None, q, c).ratio() * 100.0
+
+    # Partial window match (mirrors fuzz.WRatio partial scoring for longer titles)
+    partial = 0.0
+    if len(q) < len(c):
+        win = len(q) + 2
+        for i in range(0, len(c) - len(q) + 1):
+            score = SequenceMatcher(None, q, c[i : i + win]).ratio() * 100.0
+            if score > partial:
+                partial = score
+
+    # Token overlap score (mirrors fuzz.token_set_ratio)
+    q_tokens = set(_TOKEN_RE.findall(q))
+    c_tokens = set(_TOKEN_RE.findall(c))
+    token_score = 0.0
+    if q_tokens and c_tokens:
+        shared = sorted(q_tokens & c_tokens)
+        if shared:
+            s_shared = " ".join(shared)
+            s_q = " ".join(shared + sorted(q_tokens - c_tokens))
+            s_c = " ".join(shared + sorted(c_tokens - q_tokens))
+            token_score = max(
+                SequenceMatcher(None, s_shared, s_q).ratio(),
+                SequenceMatcher(None, s_shared, s_c).ratio(),
+                SequenceMatcher(None, s_q, s_c).ratio(),
+            ) * 100.0
+
+    return max(base, partial * 0.9, token_score)
 
 
 def fuzzy_score(query: str, candidate: str) -> float:
@@ -15,9 +54,12 @@ def fuzzy_score(query: str, candidate: str) -> float:
     if q in c:
         return 95.0 + (5.0 * (len(q) / max(len(c), 1)))
 
-    token_score = float(fuzz.token_set_ratio(q, c))
-    w_score = float(fuzz.WRatio(q, c))
-    return max(token_score, w_score)
+    if _fuzz is not None:
+        token_score = float(_fuzz.token_set_ratio(q, c))
+        w_score = float(_fuzz.WRatio(q, c))
+        return max(token_score, w_score)
+
+    return _pure_fuzzy_score(q, c)
 
 
 def fuzzy_filter(
