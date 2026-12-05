@@ -20,7 +20,7 @@ Stream and download torrents straight from your terminal.
 
 Requires Python 3.11+, a media player (**MPV** or **VLC**), and **TorrServer**.
 
-### Arch Linux / CachyOS
+### Arch Linux & Arch-based
 ```bash
 sudo pacman -S mpv python-pipx
 paru -S torrserver-bin
