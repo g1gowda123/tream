@@ -19,10 +19,23 @@ PLAYER_CANDIDATES = ["mpv", "vlc"]
 
 def detect_player(preference: str | None = None) -> str:
     """Detect available media player (mpv or vlc), respecting preferences."""
+    pref_clean = preference.strip().lower() if preference else ""
+
+    # On Android/Termux without an X11/Wayland display, hand off via Android `am start`
+    # to mpv-android / VLC instead of opening a web browser via `termux-open-url`.
+    if is_termux() and not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
+        if pref_clean == "termux-open-url" and shutil.which("termux-open-url"):
+            return "termux-open-url"
+        if preference and Path(preference).is_file():
+            return preference
+        if shutil.which("am"):
+            return "android:vlc" if pref_clean == "vlc" else "android:mpv"
+        if shutil.which("termux-open-url"):
+            return "termux-open-url"
+
     if preference:
-        p_clean = preference.strip().lower()
-        if shutil.which(p_clean) or (sys.platform == "win32" and shutil.which(f"{p_clean}.exe")):
-            return p_clean
+        if shutil.which(pref_clean) or (sys.platform == "win32" and shutil.which(f"{pref_clean}.exe")):
+            return pref_clean
         if Path(preference).is_file():
             return preference
 
@@ -286,8 +299,25 @@ class PlayerRunner:
         self.last_playlist_pos: int | None = None
         self.logger = get_logger()
 
+    @staticmethod
+    def _unwrap_playlist_url(stream_url: str, is_playlist: bool) -> str:
+        if not is_playlist:
+            return stream_url
+        try:
+            for line in Path(stream_url).read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if line and not line.startswith("#"):
+                    return line
+        except OSError:
+            pass
+        return stream_url
+
     def play(self, stream_url: str, is_playlist: bool = False) -> float:
         """Launch media player and block until playback ends, returning final position."""
+        if self.player_binary.startswith("android:"):
+            target = self._unwrap_playlist_url(stream_url, is_playlist)
+            return self._play_android_intent(target, preferred=self.player_binary.split(":", 1)[1])
+
         player_name = Path(self.player_binary).stem.lower()
 
         if "mpv" in player_name:
@@ -295,20 +325,48 @@ class PlayerRunner:
         elif "vlc" in player_name:
             return self._play_vlc(stream_url, is_playlist)
         else:
-            target = stream_url
-            if is_playlist and player_name == "termux-open-url":
-                try:
-                    for line in Path(stream_url).read_text(encoding="utf-8").splitlines():
-                        line = line.strip()
-                        if line and not line.startswith("#"):
-                            target = line
-                            break
-                except OSError:
-                    pass
+            target = self._unwrap_playlist_url(stream_url, is_playlist) if player_name == "termux-open-url" else stream_url
             cmd = [self.player_binary, target]
             proc = subprocess.Popen(cmd)
             proc.wait()
             return 0.0
+
+    def _play_android_intent(self, stream_url: str, preferred: str = "mpv") -> float:
+        """Launch mpv-android or VLC for Android directly via `am start`."""
+        console = get_console()
+        console.print(f"[bold green]Playing:[/bold green] {self.title or 'Stream'}")
+
+        mpv_target = ("is.xyz.mpv/.MPVActivity", True)
+        vlc_target = ("org.videolan.vlc/org.videolan.vlc.gui.video.VideoPlayerActivity", False)
+        targets = [vlc_target, mpv_target] if preferred == "vlc" else [mpv_target, vlc_target]
+
+        for component, supports_title in targets:
+            cmd = [
+                "am",
+                "start",
+                "--user",
+                "0",
+                "-a",
+                "android.intent.action.VIEW",
+                "-d",
+                stream_url,
+            ]
+            if supports_title and self.title:
+                cmd.extend(["-e", "title", self.title])
+            cmd.extend(["-n", component])
+
+            self.logger.debug("Launching Android intent: %s", " ".join(cmd))
+            res = subprocess.run(cmd, capture_output=True, text=True)
+            combined = f"{res.stdout}\n{res.stderr}".lower()
+            if res.returncode == 0 and "error:" not in combined:
+                console.print("[dim]Keep tream open while watching on Android (Quit stops TorrServer).[/dim]")
+                return 0.0
+
+        if shutil.which("termux-open-url"):
+            subprocess.Popen(["termux-open-url", stream_url]).wait()
+        else:
+            console.print("[red]Could not launch mpv-android or VLC for Android.[/red]")
+        return 0.0
 
     def _play_mpv(self, stream_url: str, is_playlist: bool) -> float:
         unique_id = uuid.uuid4().hex[:8]

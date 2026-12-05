@@ -1003,6 +1003,45 @@ def test_termux_open_url_unwraps_m3u_playlist(tmp_path, monkeypatch):
     assert launched == [["termux-open-url", "http://127.0.0.1:8090/stream/ep1.mkv"]]
 
 
+def test_termux_detect_and_launch_android_mpv_with_vlc_fallback(tmp_path, monkeypatch):
+    from tream.core import player as p
+
+    monkeypatch.setattr(p, "is_termux", lambda: True)
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    monkeypatch.setattr(p.shutil, "which", lambda name: f"/system/bin/{name}" if name in ("am", "termux-open-url") else None)
+
+    assert p.detect_player("mpv") == "android:mpv"
+    assert p.detect_player("vlc") == "android:vlc"
+
+    calls: list[list[str]] = []
+
+    class _Res:
+        def __init__(self, rc, stderr=""):
+            self.returncode = rc
+            self.stdout = ""
+            self.stderr = stderr
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        if "is.xyz.mpv/.MPVActivity" in cmd:
+            return _Res(0, "Error: Activity class {is.xyz.mpv/is.xyz.mpv.MPVActivity} does not exist.")
+        return _Res(0, "")
+
+    monkeypatch.setattr(p.subprocess, "run", fake_run)
+
+    playlist = tmp_path / "season.m3u"
+    playlist.write_text("#EXTM3U\nhttp://127.0.0.1:8090/stream/ep1.mkv\n", encoding="utf-8")
+
+    runner = p.PlayerRunner(player_binary="android:mpv", buffer_bytes=1024, title="Show")
+    runner.play(str(playlist), is_playlist=True)
+
+    assert len(calls) == 2
+    assert "is.xyz.mpv/.MPVActivity" in calls[0]
+    assert "http://127.0.0.1:8090/stream/ep1.mkv" in calls[0]
+    assert "org.videolan.vlc/org.videolan.vlc.gui.video.VideoPlayerActivity" in calls[1]
+
+
 def test_ui_markup_table_and_progress():
     from tream.utils.ui import ProgressBar, Table, _clip_line, render_markup
 

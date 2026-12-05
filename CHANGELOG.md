@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.0.7
+- Launch **mpv-android** (`is.xyz.mpv/.MPVActivity`) and **VLC for Android** directly via `am start` on Termux instead of opening the browser.
+
 ## 1.0.6
 - Updated `YTSProvider` to the active `movies-api.accel.li` endpoint with `yts.pw` / `yts.lt` / `yts.bz` fallbacks.
 - Added Nyaa mirror fallback (`nyaa.iss.ink`, `nyaa.eu`) with stdlib `HTMLParser` when `nyaa.si` RSS is unreachable.
