@@ -18,6 +18,7 @@ class YTSProvider(SearchProvider):
         self.timeout = timeout
 
     async def search(self, query: str) -> list[SearchResult]:
+        self.last_error = None
         params = {"query_term": query, "limit": 20}
         headers = {"User-Agent": "Mozilla/5.0 tream/1.0"}
 
@@ -26,20 +27,26 @@ class YTSProvider(SearchProvider):
             urls.extend(u for u in _FALLBACK_API_URLS if u != self.api_url)
 
         data = None
+        last_err: str | None = None
         async with httpx.AsyncClient(timeout=self.timeout, follow_redirects=True) as client:
             for url in urls:
                 try:
                     resp = await client.get(url, params=params, headers=headers)
                     if resp.status_code != 200:
+                        last_err = f"HTTP {resp.status_code}"
                         continue
                     parsed = resp.json()
                     if isinstance(parsed, dict) and "data" in parsed:
                         data = parsed
+                        last_err = None
                         break
-                except Exception:
+                    last_err = "unexpected JSON payload"
+                except Exception as err:
+                    last_err = str(err) or type(err).__name__
                     continue
 
         if not data:
+            self.last_error = last_err or "all mirrors failed"
             return []
 
         movies = data.get("data", {}).get("movies") or []

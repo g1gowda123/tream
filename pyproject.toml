@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tream"
-version = "2.0.0"
+version = "2.0.1"
 description = "Fast, frictionless torrent streaming and download CLI tool"
 readme = "README.md"
 authors = [{ name = "g1gowda123" }]

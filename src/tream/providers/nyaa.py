@@ -175,11 +175,14 @@ class NyaaProvider(SearchProvider):
         self.timeout = timeout
 
     async def search(self, query: str) -> list[SearchResult]:
+        self.last_error = None
         headers = {"User-Agent": "Mozilla/5.0 tream/1.0"}
         bases = [self.base_url]
         if self.base_url == _DEFAULT_RSS_URL.rstrip("/"):
             bases.extend(b for b in _FALLBACK_BASES if b != self.base_url)
 
+        got_ok_response = False
+        last_err: str | None = None
         async with httpx.AsyncClient(timeout=self.timeout, follow_redirects=True) as client:
             for idx, base in enumerate(bases):
                 # Primary nyaa.si exposes clean RSS; mirrors often serve HTML only
@@ -192,8 +195,10 @@ class NyaaProvider(SearchProvider):
                         )
                         if resp.status_code == 200 and "<rss" in resp.text[:300]:
                             return _parse_nyaa_rss(resp.text, self.name)
-                    except Exception:
-                        pass
+                        if resp.status_code != 200:
+                            last_err = f"HTTP {resp.status_code}"
+                    except Exception as err:
+                        last_err = str(err) or type(err).__name__
 
                 try:
                     resp = await client.get(
@@ -201,11 +206,18 @@ class NyaaProvider(SearchProvider):
                         params={"f": "0", "c": "0_0", "q": query},
                         headers=headers,
                     )
-                    if resp.status_code == 200 and "<tbody" in resp.text:
-                        parsed = _parse_nyaa_html(resp.text, self.name)
-                        if parsed:
-                            return parsed
-                except Exception:
+                    if resp.status_code == 200:
+                        got_ok_response = True
+                        if "<tbody" in resp.text:
+                            parsed = _parse_nyaa_html(resp.text, self.name)
+                            if parsed:
+                                return parsed
+                    else:
+                        last_err = f"HTTP {resp.status_code}"
+                except Exception as err:
+                    last_err = str(err) or type(err).__name__
                     continue
 
+        if not got_ok_response:
+            self.last_error = last_err or "all mirrors failed"
         return []

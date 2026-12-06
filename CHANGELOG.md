@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.1
+- Surfaced silent provider timeouts/failures via `last_error` in `search_all`.
+- Resolved `hd` / `fhd` quality aliases in `-q/--quality` filtering and excluded menu control rows from `1`–`9` quick-pick shortcuts.
+- Forwarded `is_series` on follow-up history searches, routed finished single-file episodes to search for the next episode, downloaded TorrServer from direct release URLs first (avoiding GitHub API rate limits), and added auto-setup prompting to `download_magnet`.
+
 ## 2.0.0
 - Promoted release status to **Beta** (`v2.0.0`) with major CLI, UI, and playback overhaul.
 - Standardized `-h`/`--help`, moved history to `-H`/`--history`, and added `-c`/`--continue`, `-q`/`--quality`, `--sub`, `--dub`, `--anime`, and `--setup` (TorrServer auto-installer).

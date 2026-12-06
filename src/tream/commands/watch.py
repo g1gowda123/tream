@@ -17,10 +17,12 @@ from tream.core.series import (
     get_resume_by_title,
     get_resume_position,
     group_and_sort_episodes,
+    normalize_series_title,
     save_resume_position,
 )
 from tream.core.torrserver import (
     TorrServerClient,
+    ensure_torrserver_binary,
     find_torrserver_binary,
     install_torrserver,
     spawn_torrserver,
@@ -179,19 +181,13 @@ class WatchRuntime:
             self.error = f"invalid buffer size: {err}"
             return False
 
-        torrserver_bin = find_torrserver_binary(
-            self.cfg.get("general", {}).get("torrserver_binary", "torrserver")
-        )
-        if not torrserver_bin and sys.stdin.isatty():
-            from tream.utils.ui import confirm_prompt
-
-            if confirm_prompt("TorrServer binary not found. Download it automatically now?", default=True):
-                with spinner("downloading torrserver..."):
-                    try:
-                        torrserver_bin = install_torrserver()
-                    except Exception as err:
-                        self.error = f"failed to download torrserver: {err}"
-                        return False
+        try:
+            torrserver_bin = ensure_torrserver_binary(
+                self.cfg.get("general", {}).get("torrserver_binary", "torrserver")
+            )
+        except Exception as err:
+            self.error = f"failed to download torrserver: {err}"
+            return False
 
         with spinner("starting torrserver..."):
             try:
@@ -668,6 +664,7 @@ def _play_series_session(
             season=selected_ep.season,
             episode=selected_ep.episode,
             duration_seconds=dur,
+            single_file=(total_episodes == 1),
         )
 
         if once or not sys.stdin.isatty():
@@ -983,25 +980,44 @@ def resume_from_history(
     season: int | None = entry.get("season", 1)
     episode: int | None = entry.get("episode", 1)
 
+    is_single_file = bool(entry.get("single_file", False))
+
     if is_series and duration > 0 and pos >= duration * 0.9 and sys.stdin.isatty():
         from tream.utils.ui import Choice, select
 
-        ep_tag = f"S{int(season or 1):02d}E{int(episode or 1):02d}"
-        choices = [
-            Choice(title=f"Play next episode (S{int(season or 1):02d}E{int(episode or 1) + 1:02d})", value="next"),
-            Choice(title="Pick another episode", value="pick"),
+        next_s = int(season or 1)
+        next_e = int(episode or 1) + 1
+        ep_tag = f"S{next_s:02d}E{int(episode or 1):02d}"
+        next_tag = f"S{next_s:02d}E{next_e:02d}"
+        choices = []
+        if is_single_file:
+            choices.append(Choice(title=f"Search next episode ({next_tag})", value="next_search"))
+        else:
+            choices.append(Choice(title=f"Play next episode ({next_tag})", value="next"))
+            choices.append(Choice(title="Pick another episode", value="pick"))
+        choices.extend([
             Choice(title=f"Replay {ep_tag} from start", value="replay"),
             Choice(title=f"Resume {ep_tag} from {_format_seconds(pos)}", value="resume"),
             Choice(title="[Cancel]", value=None),
-        ]
+        ])
         try:
             choice = select(f"{title} ({ep_tag} nearly finished):", choices=choices)
         except (KeyboardInterrupt, EOFError):
             return 0
         if choice is None:
             return 0
+        if choice == "next_search":
+            base_show = normalize_series_title(title) or title
+            return watch_stream(
+                f"{base_show} {next_tag}",
+                is_series=True,
+                buffer_override=buffer_override,
+                player_override=player_override,
+                verbose=verbose,
+                once=once,
+            )
         if choice == "next":
-            episode = int(episode or 1) + 1
+            episode = next_e
             pos = 0.0
         elif choice == "pick":
             season = None
@@ -1036,6 +1052,7 @@ def resume_from_history(
         if new_query:
             return watch_stream(
                 new_query,
+                is_series=is_series,
                 buffer_override=buffer_override,
                 player_override=player_override,
                 verbose=verbose,

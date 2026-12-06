@@ -13,6 +13,7 @@ class KnabenProvider(SearchProvider):
         self.timeout = timeout
 
     async def search(self, query: str) -> list[SearchResult]:
+        self.last_error = None
         payload = {
             "query": query,
             "order_by": "seeders",
@@ -25,9 +26,11 @@ class KnabenProvider(SearchProvider):
             async with httpx.AsyncClient(timeout=self.timeout, follow_redirects=True) as client:
                 resp = await client.post(self.api_url, json=payload, headers=headers)
                 if resp.status_code != 200:
+                    self.last_error = f"HTTP {resp.status_code}"
                     return []
                 data = resp.json()
-        except Exception:
+        except Exception as err:
+            self.last_error = str(err) or type(err).__name__
             return []
 
         hits = data.get("hits", [])

@@ -305,6 +305,7 @@ class Choice:
     value: Any = None
     disabled: bool = False
     checked: bool = False
+    quick_pick: bool = True
 
 
 class Separator:
@@ -619,9 +620,10 @@ def _interactive_menu(
                 filter_mode = True
                 continue
             if not multi and key in ("1", "2", "3", "4", "5", "6", "7", "8", "9"):
+                quick_items = [i for i in vis_sel if getattr(items[i], "quick_pick", True)]
                 pick_pos = int(key) - 1
-                if 0 <= pick_pos < len(vis_sel):
-                    return items[vis_sel[pick_pos]].value
+                if 0 <= pick_pos < len(quick_items):
+                    return items[quick_items[pick_pos]].value
             if key in ("UP", "k"):
                 _move(-1)
             elif key in ("DOWN", "j"):

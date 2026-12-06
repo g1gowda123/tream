@@ -361,6 +361,7 @@ class TorrServerClient:
         return f"{self.base_url}/stream/fname?link={infohash.lower()}&m3u"
 
 
+_TORRSERVER_DOWNLOAD_BASE = "https://github.com/YouROK/TorrServer/releases/latest/download"
 _TORRSERVER_RELEASES_API = "https://api.github.com/repos/YouROK/TorrServer/releases/latest"
 
 
@@ -391,6 +392,14 @@ def get_torrserver_asset_name() -> str:
     return f"TorrServer-linux-{arch}"
 
 
+def _download_binary(client: httpx.Client, url: str, part_path: Path) -> None:
+    with client.stream("GET", url, timeout=120.0) as dl_resp:
+        dl_resp.raise_for_status()
+        with open(part_path, "wb") as f:
+            for chunk in dl_resp.iter_bytes(chunk_size=65536):
+                f.write(chunk)
+
+
 def install_torrserver() -> Path:
     """Download the official latest TorrServer binary into tream's data/bin directory."""
     asset_name = get_torrserver_asset_name()
@@ -400,22 +409,35 @@ def install_torrserver() -> Path:
     dest_path = bin_dir / bin_name
     part_path = bin_dir / f"{bin_name}.part"
 
+    direct_url = f"{_TORRSERVER_DOWNLOAD_BASE}/{asset_name}"
     with httpx.Client(timeout=30.0, follow_redirects=True, headers={"User-Agent": "tream"}) as client:
-        rel_resp = client.get(_TORRSERVER_RELEASES_API)
-        rel_resp.raise_for_status()
-        assets = rel_resp.json().get("assets", [])
-        match = next((a for a in assets if a.get("name") == asset_name), None)
-        if not match or not match.get("browser_download_url"):
-            raise RuntimeError(f"Release asset '{asset_name}' not found in latest TorrServer release")
-
-        dl_url = match["browser_download_url"]
-        with client.stream("GET", dl_url, timeout=120.0) as dl_resp:
-            dl_resp.raise_for_status()
-            with open(part_path, "wb") as f:
-                for chunk in dl_resp.iter_bytes(chunk_size=65536):
-                    f.write(chunk)
+        try:
+            _download_binary(client, direct_url, part_path)
+        except Exception:
+            rel_resp = client.get(_TORRSERVER_RELEASES_API)
+            rel_resp.raise_for_status()
+            assets = rel_resp.json().get("assets", [])
+            match = next((a for a in assets if a.get("name") == asset_name), None)
+            if not match or not match.get("browser_download_url"):
+                raise RuntimeError(f"Release asset '{asset_name}' not found in latest TorrServer release")
+            _download_binary(client, match["browser_download_url"], part_path)
 
     if sys.platform != "win32":
         os.chmod(part_path, 0o755)
     part_path.replace(dest_path)
     return dest_path
+
+
+def ensure_torrserver_binary(configured_path: str = "torrserver") -> Path | None:
+    """Locate TorrServer or offer to download it automatically in interactive terminals."""
+    found = find_torrserver_binary(configured_path)
+    if found is not None or not sys.stdin.isatty():
+        return found
+
+    from tream.utils.logging import spinner
+    from tream.utils.ui import confirm_prompt
+
+    if confirm_prompt("TorrServer binary not found. Download it automatically now?", default=True):
+        with spinner("downloading torrserver..."):
+            return install_torrserver()
+    return None

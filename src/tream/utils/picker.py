@@ -146,7 +146,10 @@ def filter_results_by_flags(
             if best_rank > 0:
                 filtered = [r for r in filtered if quality_rank(r.quality) == best_rank]
         else:
-            norm = "2160P" if q_raw in ("4K", "UHD") else (q_raw if q_raw.endswith("P") else f"{q_raw}P")
+            if q_raw in _QUALITY_ALIASES:
+                norm = f"{_QUALITY_ALIASES[q_raw]}P"
+            else:
+                norm = q_raw if q_raw.endswith("P") else f"{q_raw}P"
             matched = [r for r in filtered if r.quality.upper() == norm or quality_rank(r.quality) == quality_rank(norm)]
             if matched:
                 filtered = matched
@@ -280,6 +283,7 @@ def interactive_pick_result(
                 Choice(
                     title=f"  [>> Next Page ({page_idx + 2}/{total_pages})]",
                     value="__NEXT__",
+                    quick_pick=False,
                 )
             )
 
@@ -288,6 +292,7 @@ def interactive_pick_result(
                 Choice(
                     title=f"  [<< Previous Page ({page_idx}/{total_pages})]",
                     value="__PREV__",
+                    quick_pick=False,
                 )
             )
 
@@ -296,6 +301,7 @@ def interactive_pick_result(
                 Choice(
                     title=f"  [Filter Resolution: currently '{filter_display}']",
                     value="__FILTER_QUALITY__",
+                    quick_pick=False,
                 )
             )
 
@@ -304,6 +310,7 @@ def interactive_pick_result(
                 Choice(
                     title=f"  [Filter Sub/Dub: currently '{audio_display}']",
                     value="__FILTER_AUDIO__",
+                    quick_pick=False,
                 )
             )
 
@@ -311,10 +318,11 @@ def interactive_pick_result(
             Choice(
                 title=f"  [Sort: {SORT_MODES[sort_mode]}]",
                 value="__SORT__",
+                quick_pick=False,
             )
         )
 
-        choices.append(Choice(title="  [Cancel / Exit]", value=None))
+        choices.append(Choice(title="  [Cancel / Exit]", value=None, quick_pick=False))
 
         try:
             selection = select(

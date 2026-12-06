@@ -139,6 +139,10 @@ async def search_all(
             _LAST_FAILED_PROVIDERS.append(prov.name)
             logger.warning("Provider %s search failed: %s", prov.name, result)
             continue
+        prov_err = getattr(prov, "last_error", None)
+        if prov_err:
+            _LAST_FAILED_PROVIDERS.append(prov.name)
+            logger.warning("Provider %s search failed: %s", prov.name, prov_err)
         all_items.extend(result)
 
     if not all_items:

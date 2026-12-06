@@ -15,6 +15,7 @@ class TorznabProvider(SearchProvider):
         self.timeout = timeout
 
     async def search(self, query: str) -> list[SearchResult]:
+        self.last_error = None
         if not self.api_url:
             return []
 
@@ -28,14 +29,17 @@ class TorznabProvider(SearchProvider):
             async with httpx.AsyncClient(timeout=self.timeout, follow_redirects=True) as client:
                 resp = await client.get(endpoint, params=params)
                 if resp.status_code != 200:
+                    self.last_error = f"HTTP {resp.status_code}"
                     return []
                 xml_data = resp.text
-        except Exception:
+        except Exception as err:
+            self.last_error = str(err) or type(err).__name__
             return []
 
         try:
             root = ET.fromstring(xml_data)
-        except Exception:
+        except Exception as err:
+            self.last_error = f"invalid XML: {err}"
             return []
 
         channel = root.find("channel")

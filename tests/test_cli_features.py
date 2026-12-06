@@ -1408,3 +1408,72 @@ def test_torrserver_setup_asset_and_season_resume(monkeypatch, tmp_path):
     by_title = ser.get_resume_by_title("[SubsPlease] Frieren - 04 (1080p)")
     assert by_title is not None
     assert by_title["episode"] == 3
+
+
+def test_provider_failure_tracking_and_alias_and_quick_pick(monkeypatch):
+    import asyncio
+    from tream.core import search as search_mod
+    from tream.providers.base import SearchProvider, SearchResult
+    from tream.utils import picker, ui
+
+    class _SilentFailProvider(SearchProvider):
+        name = "nyaa"
+
+        async def search(self, query: str) -> list[SearchResult]:
+            self.last_error = "ReadTimeout"
+            return []
+
+    monkeypatch.setattr(search_mod, "get_enabled_providers", lambda cfg, providers_override=None: [_SilentFailProvider()])
+    asyncio.run(search_mod.search_all("frieren", {"search": {}}))
+    assert search_mod.get_last_failed_providers() == ["nyaa"]
+
+    r720 = SearchResult("Movie 720p", f"magnet:?xt=urn:btih:{HASH_A}", HASH_A, 1000, 10, 1, "yts", "720P", "Movies")
+    r1080 = SearchResult("Movie 1080p", f"magnet:?xt=urn:btih:{HASH_B}", HASH_B, 2000, 20, 1, "yts", "1080P", "Movies")
+    assert picker.filter_results_by_flags([r720, r1080], quality="hd") == [r720]
+    assert picker.filter_results_by_flags([r720, r1080], quality="fhd") == [r1080]
+
+    # Pressing '2' must ignore control rows with quick_pick=False and not accidentally cancel
+    choices = [ui.Choice("Item 1", "item1"), ui.Choice("Cancel", None, quick_pick=False)]
+    keys = iter(["2", "1"])
+    monkeypatch.setattr(ui, "_read_ui_key", lambda resize_fd=None: next(keys))
+    assert ui.select("Pick:", choices) == "item1"
+
+
+def test_resume_from_history_forwards_series_and_single_file_next(monkeypatch):
+    from tream.commands import watch as w
+
+    calls: list[dict] = []
+
+    class _TTY:
+        def isatty(self):
+            return True
+
+    monkeypatch.setattr(w.sys, "stdin", _TTY())
+    monkeypatch.setattr(w, "_prompt_query_again", lambda prev: "another show")
+    monkeypatch.setattr(w, "_play_torrent_session", lambda *a, **k: w.ACTION_NEW_SEARCH)
+    monkeypatch.setattr(w, "WatchRuntime", _FakeRuntime)
+    monkeypatch.setattr(w, "load_config", _base_cfg)
+    monkeypatch.setattr(w, "watch_stream", lambda query, **kw: calls.append({"query": query, **kw}) or 0)
+
+    entry = {
+        "title": "Frieren S01E03 1080p",
+        "magnet": f"magnet:?xt=urn:btih:{HASH_A}",
+        "infohash": HASH_A,
+        "position": 500.0,
+        "duration": 1400.0,
+        "is_series": True,
+        "season": 1,
+        "episode": 3,
+    }
+    assert w.resume_from_history(entry) == 0
+    assert calls[-1]["is_series"] is True
+
+    # Single-file nearly finished episode searches for next episode
+    from tream.utils import ui
+
+    monkeypatch.setattr(ui, "select", lambda prompt, choices, **kw: "next_search")
+    entry["position"] = 1350.0
+    entry["single_file"] = True
+    assert w.resume_from_history(entry) == 0
+    assert "S01E04" in calls[-1]["query"]
+    assert calls[-1]["is_series"] is True

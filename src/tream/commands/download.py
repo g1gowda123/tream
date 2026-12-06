@@ -9,8 +9,7 @@ from tream.core.search import get_last_failed_providers, search_all
 from tream.core.series import VIDEO_EXTENSIONS
 from tream.core.torrserver import (
     TorrServerClient,
-    find_torrserver_binary,
-    install_torrserver,
+    ensure_torrserver_binary,
     spawn_torrserver,
     stop_torrserver,
 )
@@ -267,17 +266,13 @@ def run_download(
         return 1
 
     port = cfg.get("general", {}).get("torrserver_port", 8090)
-    torrserver_bin = find_torrserver_binary(cfg.get("general", {}).get("torrserver_binary", "torrserver"))
-    if not torrserver_bin and sys.stdin.isatty():
-        from tream.utils.ui import confirm_prompt
-
-        if confirm_prompt("TorrServer binary not found. Download it automatically now?", default=True):
-            with spinner("downloading torrserver..."):
-                try:
-                    torrserver_bin = install_torrserver()
-                except Exception as err:
-                    status(f"failed to download torrserver: {err}")
-                    return 1
+    try:
+        torrserver_bin = ensure_torrserver_binary(
+            cfg.get("general", {}).get("torrserver_binary", "torrserver")
+        )
+    except Exception as err:
+        status(f"failed to download torrserver: {err}")
+        return 1
 
     with spinner("starting torrserver..."):
         try:
@@ -333,7 +328,13 @@ def download_magnet(
         return 1
 
     port = cfg.get("general", {}).get("torrserver_port", 8090)
-    torrserver_bin = find_torrserver_binary(cfg.get("general", {}).get("torrserver_binary", "torrserver"))
+    try:
+        torrserver_bin = ensure_torrserver_binary(
+            cfg.get("general", {}).get("torrserver_binary", "torrserver")
+        )
+    except Exception as err:
+        status(f"failed to download torrserver: {err}")
+        return 1
 
     with spinner("starting torrserver..."):
         try:

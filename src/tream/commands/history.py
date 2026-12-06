@@ -42,6 +42,7 @@ def add_history_entry(
     season: int = 1,
     episode: int = 1,
     duration_seconds: float = 0.0,
+    single_file: bool = False,
 ) -> None:
     """Record or update stream entry in history, capped at 200 items."""
     path = get_history_path()
@@ -66,6 +67,8 @@ def add_history_entry(
     }
     if duration_seconds > 0:
         new_entry["duration"] = duration_seconds
+    if single_file:
+        new_entry["single_file"] = True
 
     history.insert(0, new_entry)
     history = history[:MAX_HISTORY_ENTRIES]

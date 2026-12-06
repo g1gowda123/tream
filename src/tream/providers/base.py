@@ -82,6 +82,7 @@ class SearchResult:
 
 class SearchProvider(ABC):
     name: str = "base"
+    last_error: str | None = None
 
     @abstractmethod
     async def search(self, query: str) -> list[SearchResult]:

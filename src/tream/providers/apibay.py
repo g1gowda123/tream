@@ -31,6 +31,7 @@ class ApibayProvider(SearchProvider):
         self.timeout = timeout
 
     async def search(self, query: str) -> list[SearchResult]:
+        self.last_error = None
         params = {"q": query, "cat": ""}
         headers = {"User-Agent": "Mozilla/5.0 tream/0.1"}
 
@@ -38,9 +39,11 @@ class ApibayProvider(SearchProvider):
             async with httpx.AsyncClient(timeout=self.timeout, follow_redirects=True) as client:
                 resp = await client.get(self.api_url, params=params, headers=headers)
                 if resp.status_code != 200:
+                    self.last_error = f"HTTP {resp.status_code}"
                     return []
                 items = resp.json()
-        except Exception:
+        except Exception as err:
+            self.last_error = str(err) or type(err).__name__
             return []
 
         if not isinstance(items, list):

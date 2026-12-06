@@ -140,6 +140,7 @@ class X1337Provider(SearchProvider):
         return "", ""
 
     async def search(self, query: str) -> list[SearchResult]:
+        self.last_error = None
         search_path = f"/search/{quote_plus(query)}/1/"
         headers = {
             "User-Agent": "Mozilla/5.0 (X11; Linux x86_64; rv:124.0) Gecko/20100101 Firefox/124.0",
@@ -149,19 +150,28 @@ class X1337Provider(SearchProvider):
         domains = [self.base_url] + [d for d in _FALLBACK_DOMAINS if d != self.base_url]
         html = ""
         active_domain = self.base_url
+        got_ok_response = False
+        last_err: str | None = None
 
         async with httpx.AsyncClient(timeout=self.timeout, headers=headers, follow_redirects=True) as client:
             for domain in domains:
                 try:
                     resp = await client.get(f"{domain}{search_path}")
-                    if resp.status_code == 200 and "table-list" in resp.text:
-                        html = resp.text
-                        active_domain = domain
-                        break
-                except Exception:
+                    if resp.status_code == 200:
+                        got_ok_response = True
+                        if "table-list" in resp.text:
+                            html = resp.text
+                            active_domain = domain
+                            break
+                    else:
+                        last_err = f"HTTP {resp.status_code}"
+                except Exception as err:
+                    last_err = str(err) or type(err).__name__
                     continue
 
             if not html:
+                if not got_ok_response:
+                    self.last_error = last_err or "all mirrors failed"
                 return []
 
             parser = _SearchTableParser()
