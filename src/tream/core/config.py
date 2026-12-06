@@ -69,7 +69,7 @@ def get_default_config_content() -> str:
             "fuzzy = true\n"
             "min_seeders = 0\n\n"
             "[subtitles]\n"
-            "enabled = false\n"
+            "enabled = true\n"
             'languages = ["en"]\n\n'
             "[series]\n"
             "auto_group = true\n"

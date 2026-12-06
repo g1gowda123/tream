@@ -145,9 +145,9 @@ def fetch_subtitles(
     episode: int | None = None,
 ) -> Path | None:
     """Attempt to fetch subtitles via subliminal, OpenSubtitles REST, or API key v1."""
-    cfg = config or load_config()
+    cfg = config if config is not None else load_config()
     sub_cfg = cfg.get("subtitles", {})
-    if not sub_cfg.get("enabled", False):
+    if not sub_cfg.get("enabled", True):
         return None
 
     target_languages = languages or sub_cfg.get("languages", ["en"])

@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.0.11
+- Enabled subtitles (`subtitles.enabled = true`) by default in config, runtime checks, and `tream --doctor`.
+
 ## 1.0.10
 - Fixed subtitle fetching in `utils/subtitles.py` using the unauthenticated OpenSubtitles legacy REST endpoint (with gzip decompression and release-tag stripping) instead of the `403` v1 endpoint.
 - Auto-detected and loaded `.srt`/`.ass`/`.ssa`/`.vtt` subtitle files bundled inside torrents.

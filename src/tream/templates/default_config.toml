@@ -18,7 +18,7 @@ fuzzy = true
 min_seeders = 0
 
 [subtitles]
-enabled = false
+enabled = true
 languages = ["en"]
 
 [series]

@@ -124,17 +124,17 @@ def _check_providers(cfg: dict[str, Any], network: bool) -> list[tuple[str, str,
 
 
 def _check_subtitles(cfg: dict[str, Any]) -> tuple[str, str, str]:
-    if not cfg.get("subtitles", {}).get("enabled", False):
+    if not cfg.get("subtitles", {}).get("enabled", True):
         return "ok", "subtitles disabled", "enable with 'tream config set subtitles.enabled true'"
     try:
         import subliminal  # type: ignore  # noqa: F401
 
-        return "ok", "subtitles enabled (subliminal installed)", ""
+        return "ok", "subtitles enabled (subliminal + OpenSubtitles REST)", ""
     except ImportError:
         return (
-            "warn",
-            "subtitles enabled but subliminal is not installed",
-            "install with 'pip install \"tream[subtitles]\"' or 'pipx inject tream subliminal'",
+            "ok",
+            "subtitles enabled (OpenSubtitles REST + torrent-bundled subtitles)",
+            "optional: install subliminal for extra subtitle sources",
         )
 
 

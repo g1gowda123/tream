@@ -879,7 +879,7 @@ def _fetch_subtitles_safe(
     episode: int | None = None,
 ) -> Path | None:
     """Fetch subtitles without ever failing the playback flow."""
-    if not cfg.get("subtitles", {}).get("enabled", False):
+    if not cfg.get("subtitles", {}).get("enabled", True):
         return None
     try:
         from tream.utils.subtitles import fetch_subtitles

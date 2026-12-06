@@ -1225,3 +1225,27 @@ def test_find_torrent_subtitle_matches_episode_and_movie():
     )
     assert matched is not None
     assert matched["id"] == 4
+
+
+def test_subtitles_enabled_by_default(monkeypatch):
+    import tomllib
+    from tream.commands import doctor as doc
+    from tream.core.config import get_default_config_content
+    from tream.utils import subtitles as subs
+
+    default_cfg = tomllib.loads(get_default_config_content())
+    assert default_cfg["subtitles"]["enabled"] is True
+
+    called: list[str] = []
+    monkeypatch.setattr(
+        subs,
+        "_fetch_from_opensubtitles_rest",
+        lambda title, lang, s, e, logger: called.append(title) or None,
+    )
+
+    subs.fetch_subtitles("Inception 2010", config={})
+    assert called == ["Inception 2010"]
+
+    status, msg, _ = doc._check_subtitles({})
+    assert status == "ok"
+    assert "subtitles enabled" in msg
