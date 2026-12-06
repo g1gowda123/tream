@@ -8,7 +8,7 @@ import sys
 import tempfile
 import threading
 import time
-from typing import Any
+from typing import Any, Callable
 import uuid
 from tream.core.config import is_termux
 from tream.utils.cache import buffer_to_vlc_caching_ms
@@ -171,6 +171,10 @@ class MPVIPCClient:
 
         return None
 
+    def get_property(self, name: str) -> Any:
+        """Query MPV for an arbitrary property value; returns raw data or None."""
+        return self._get_property(name)
+
     def send_command(self, *args: str) -> bool:
         """Send a command to MPV over IPC without waiting for the reply."""
         cmd = json.dumps({"command": list(args)}) + "\n"
@@ -308,12 +312,14 @@ class PlayerRunner:
         subtitle_file: Path | None = None,
         verbose: bool = False,
         playlist_start: int = 0,
+        subtitle_fetcher: Callable[[], Path | None] | None = None,
     ) -> None:
         self.player_binary = player_binary
         self.buffer_bytes = buffer_bytes
         self.title = title
         self.resume_seconds = max(0.0, resume_seconds)
         self.subtitle_file = subtitle_file
+        self.subtitle_fetcher = subtitle_fetcher
         self.verbose = verbose
         self.playlist_start = max(0, playlist_start)
         self.last_position = self.resume_seconds
@@ -478,6 +484,32 @@ class PlayerRunner:
 
         poller = threading.Thread(target=_poll_position, daemon=True)
         poller.start()
+
+        if self.subtitle_file is None and self.subtitle_fetcher is not None:
+            fetcher = self.subtitle_fetcher
+
+            def _load_subs_async() -> None:
+                try:
+                    sub_path = fetcher()
+                except Exception:
+                    return
+                if not sub_path or not sub_path.is_file() or stop_polling.is_set():
+                    return
+                sub_ipc = MPVIPCClient(ipc_target)
+                try:
+                    for _ in range(20):
+                        if stop_polling.is_set():
+                            return
+                        if sys.platform == "win32" or sub_ipc.connect():
+                            break
+                        stop_polling.wait(0.2)
+                    has_sub = sub_ipc.get_property("sid")
+                    mode = "cached" if isinstance(has_sub, int) and has_sub >= 1 else "select"
+                    sub_ipc.send_command("sub-add", str(sub_path), mode)
+                finally:
+                    sub_ipc.close()
+
+            threading.Thread(target=_load_subs_async, daemon=True).start()
 
         # Live controls from the terminal: n=next, p=previous, q=quit, space=pause, arrows=seek
         key_listener: _TerminalKeyListener | None = None

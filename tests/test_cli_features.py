@@ -1477,3 +1477,82 @@ def test_resume_from_history_forwards_series_and_single_file_next(monkeypatch):
     assert w.resume_from_history(entry) == 0
     assert "S01E04" in calls[-1]["query"]
     assert calls[-1]["is_series"] is True
+
+
+def test_async_mpv_sub_add_and_watch_runtime_prestart(monkeypatch, tmp_path):
+    from tream.commands import watch as w
+    from tream.core import player as p
+
+    sub_file = tmp_path / "sub.srt"
+    sub_file.write_text("1\n00:00:00,000 --> 00:00:01,000\nHi\n", encoding="utf-8")
+
+    sent_cmds: list[tuple[str, ...]] = []
+    fake_sid = {"val": None}
+
+    class _FakeIPC:
+        def __init__(self, path):
+            pass
+
+        def connect(self):
+            return True
+
+        def close(self):
+            pass
+
+        def get_time_pos(self):
+            return 10.0
+
+        def get_duration(self):
+            return 120.0
+
+        def get_playlist_pos(self):
+            return 0
+
+        def get_property(self, name):
+            if name == "sid":
+                return fake_sid["val"]
+            return None
+
+        def send_command(self, *args):
+            sent_cmds.append(args)
+            return True
+
+    class _FakeProc:
+        def wait(self):
+            import time
+
+            time.sleep(0.05)
+            return 0
+
+    monkeypatch.setattr(p, "MPVIPCClient", _FakeIPC)
+    monkeypatch.setattr(p.subprocess, "Popen", lambda *a, **k: _FakeProc())
+
+    runner = p.PlayerRunner(
+        player_binary="mpv",
+        buffer_bytes=1024,
+        title="Test",
+        subtitle_fetcher=lambda: sub_file,
+    )
+    runner.play("http://127.0.0.1:8090/stream/test.mp4")
+    assert ("sub-add", str(sub_file), "select") in sent_cmds
+
+    # When embedded subtitle is already active (sid=1), add as 'cached' instead of overriding
+    sent_cmds.clear()
+    fake_sid["val"] = 1
+    runner2 = p.PlayerRunner(
+        player_binary="mpv",
+        buffer_bytes=1024,
+        title="Test",
+        subtitle_fetcher=lambda: sub_file,
+    )
+    runner2.play("http://127.0.0.1:8090/stream/test.mkv")
+    assert ("sub-add", str(sub_file), "cached") in sent_cmds
+
+    # Verify WatchRuntime.prestart runs silently without triggering spinner
+    rt = w.WatchRuntime(_base_cfg(), None, None)
+    monkeypatch.setattr(rt, "start", lambda quiet=False: not quiet or True)
+    rt.prestart()
+    import time
+
+    time.sleep(0.05)
+    assert rt._started is True

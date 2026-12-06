@@ -208,6 +208,9 @@ _DEFAULT_TORRSERVER_TRACKERS = "\n".join(
         "udp://open.demonii.com:1337/announce",
         "udp://exodus.desync.com:6969/announce",
         "udp://explodie.org:6969/announce",
+        "udp://tracker.tiny-vps.com:6969/announce",
+        "udp://tracker.bittor.pw:1337/announce",
+        "https://tracker.tamersunion.org:443/announce",
     ]
 )
 

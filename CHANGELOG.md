@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.2
+- Eliminated subtitle blocking at startup: OpenSubtitles REST now fetches asynchronously in the background after MPV launches and hot-loads via IPC (`sub-add`), preserving embedded subtitle tracks.
+- Warmed TorrServer silently in a background thread once search results arrive (so zero startup time is wasted on empty searches while DHT initializes during torrent selection), and expanded default trackers.
+
 ## 2.0.1
 - Surfaced silent provider timeouts/failures via `last_error` in `search_all`.
 - Resolved `hd` / `fhd` quality aliases in `-q/--quality` filtering and excluded menu control rows from `1`–`9` quick-pick shortcuts.

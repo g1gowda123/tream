@@ -156,16 +156,26 @@ class WatchRuntime:
         self._player_override = player_override
         self._client: TorrServerClient | None = None
         self._started: bool = False
+        self._start_lock = threading.Lock()
+        self._bg_started: bool = False
 
-    def ensure_started(self) -> bool:
-        if self._started:
-            return True
-        ok = self.start()
-        if ok:
-            self._started = True
-        return ok
+    def prestart(self) -> None:
+        """Warm up player/TorrServer silently in background while the user picks a torrent."""
+        if self._started or self._bg_started:
+            return
+        self._bg_started = True
+        threading.Thread(target=self.ensure_started, kwargs={"quiet": True}, daemon=True).start()
 
-    def start(self) -> bool:
+    def ensure_started(self, quiet: bool = False) -> bool:
+        with self._start_lock:
+            if self._started:
+                return True
+            ok = self.start(quiet=quiet)
+            if ok:
+                self._started = True
+            return ok
+
+    def start(self, quiet: bool = False) -> bool:
         try:
             self.player_binary = detect_player(
                 self._player_override or self.cfg.get("general", {}).get("player")
@@ -181,20 +191,33 @@ class WatchRuntime:
             self.error = f"invalid buffer size: {err}"
             return False
 
-        try:
-            torrserver_bin = ensure_torrserver_binary(
-                self.cfg.get("general", {}).get("torrserver_binary", "torrserver")
-            )
-        except Exception as err:
-            self.error = f"failed to download torrserver: {err}"
-            return False
+        configured_bin = self.cfg.get("general", {}).get("torrserver_binary", "torrserver")
+        if quiet:
+            torrserver_bin = find_torrserver_binary(configured_bin)
+            if torrserver_bin is None:
+                return False
+        else:
+            try:
+                torrserver_bin = ensure_torrserver_binary(configured_bin)
+            except Exception as err:
+                self.error = f"failed to download torrserver: {err}"
+                return False
 
-        with spinner("starting torrserver..."):
+        def _boot() -> bool:
             try:
                 spawn_torrserver(port=self.port, binary_path=torrserver_bin)
+                return True
             except Exception as err:
                 self.error = f"failed to start torrserver: {err}"
                 return False
+
+        if quiet:
+            if not _boot():
+                return False
+        else:
+            with spinner("starting torrserver..."):
+                if not _boot():
+                    return False
 
         self._configure_client()
         self._started = True
@@ -219,12 +242,13 @@ class WatchRuntime:
         return self._configure_client()
 
     def stop(self) -> None:
-        if self._client is not None:
-            self._client.close()
-            self._client = None
-        if self._started:
-            stop_torrserver()
-            self._started = False
+        with self._start_lock:
+            if self._client is not None:
+                self._client.close()
+                self._client = None
+            if self._started:
+                stop_torrserver()
+                self._started = False
 
 
 def _report_failed_providers() -> None:
@@ -265,6 +289,11 @@ def watch_stream(
                 return 1
 
             results = filter_results_by_flags(results, quality=quality, audio=audio)
+
+            if pick_index is None:
+                prestart_fn = getattr(runtime, "prestart", None)
+                if prestart_fn is not None:
+                    prestart_fn()
 
             action = _result_pick_loop(
                 runtime,
@@ -472,6 +501,14 @@ def _play_torrent_session(
     )
 
 
+def _supports_async_subtitles(player_binary: str) -> bool:
+    return bool(
+        player_binary
+        and not player_binary.startswith("android:")
+        and "mpv" in Path(player_binary).stem.lower()
+    )
+
+
 def _play_movie_session(
     runtime: WatchRuntime,
     client: TorrServerClient,
@@ -500,8 +537,12 @@ def _play_movie_session(
         sub_file = _download_torrent_subtitle(
             client, infohash, _find_torrent_subtitle(files, video_rel, cfg)
         )
+        sub_fetcher = None
         if sub_file is None:
-            sub_file = _fetch_subtitles_safe(title, cfg)
+            if _supports_async_subtitles(runtime.player_binary):
+                sub_fetcher = lambda: _fetch_subtitles_safe(title, cfg)
+            else:
+                sub_file = _fetch_subtitles_safe(title, cfg)
 
         status("buffering...")
         runner = PlayerRunner(
@@ -511,6 +552,7 @@ def _play_movie_session(
             resume_seconds=start_pos,
             subtitle_file=sub_file,
             verbose=verbose,
+            subtitle_fetcher=sub_fetcher,
         )
 
         final_pos = runner.play(stream_url, is_playlist=False)
@@ -609,14 +651,22 @@ def _play_series_session(
                 episode=selected_ep.episode,
             ),
         )
+        sub_fetcher = None
         if sub_file is None:
             sub_query = title if len(selected_ep.title.split()) < 2 else selected_ep.title
-            sub_file = _fetch_subtitles_safe(
-                sub_query,
-                cfg,
-                season=selected_ep.season,
-                episode=selected_ep.episode,
-            )
+            ep_s = selected_ep.season
+            ep_n = selected_ep.episode
+            if _supports_async_subtitles(runtime.player_binary):
+                sub_fetcher = lambda q=sub_query, s=ep_s, e=ep_n: _fetch_subtitles_safe(
+                    q, cfg, season=s, episode=e
+                )
+            else:
+                sub_file = _fetch_subtitles_safe(
+                    sub_query,
+                    cfg,
+                    season=ep_s,
+                    episode=ep_n,
+                )
 
         status("buffering...")
         runner = PlayerRunner(
@@ -627,6 +677,7 @@ def _play_series_session(
             subtitle_file=sub_file,
             verbose=verbose,
             playlist_start=ep_index,
+            subtitle_fetcher=sub_fetcher,
         )
 
         try:

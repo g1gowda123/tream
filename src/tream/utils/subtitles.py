@@ -91,7 +91,7 @@ def _fetch_from_opensubtitles_rest(
 
     headers = {"User-Agent": "TemporaryUserAgent", "Accept": "application/json"}
     try:
-        with httpx.Client(timeout=5.0, headers=headers, follow_redirects=True) as client:
+        with httpx.Client(timeout=3.5, headers=headers, follow_redirects=True) as client:
             resp = client.get(search_url)
             if resp.status_code != 200:
                 return None
