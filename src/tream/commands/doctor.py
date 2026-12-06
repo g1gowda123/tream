@@ -59,7 +59,7 @@ def _check_torrserver(cfg: dict[str, Any]) -> tuple[str, str, str]:
         return (
             "fail",
             "TorrServer binary not found",
-            "install it (AUR: torrserver-bin) or set general.torrserver_binary / TREAM_TORRSERVER_BIN",
+            "run 'tream --setup' to install it, or set general.torrserver_binary / TREAM_TORRSERVER_BIN",
         )
 
     port = cfg.get("general", {}).get("torrserver_port", 8090)
@@ -175,5 +175,5 @@ def run_doctor(network: bool = False) -> int:
     console.print("")
     console.print(f"[green]{oks} ok[/green], [yellow]{warnings} warning(s)[/yellow], [red]{failures} failure(s)[/red]")
     if failures:
-        console.print("[dim]fix the failures above, then re-run 'tream doctor'[/dim]")
+        console.print("[dim]fix the failures above, then re-run 'tream --doctor'[/dim]")
     return 1 if failures else 0

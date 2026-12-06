@@ -2,6 +2,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tomllib
@@ -221,7 +222,7 @@ def config_edit() -> int:
             if not editor:
                 editor = "nano"
 
-    subprocess.run([editor, str(cfg_path)])
+    subprocess.run([*shlex.split(editor), str(cfg_path)])
     return 0
 
 

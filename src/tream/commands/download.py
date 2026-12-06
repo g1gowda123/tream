@@ -58,6 +58,17 @@ def _partial_path(dest: Path) -> Path:
     return dest.with_name(dest.name + ".part")
 
 
+def _safe_dest_path(dest_root: Path, rel_path: str, fallback_name: str) -> Path:
+    """Resolve a torrent relative path safely within dest_root (blocking path traversal)."""
+    root_resolved = dest_root.resolve()
+    cleaned = rel_path.replace("\\", "/").lstrip("/")
+    candidate = (root_resolved / cleaned).resolve()
+    if candidate == root_resolved or not candidate.is_relative_to(root_resolved):
+        leaf = Path(cleaned).name or fallback_name
+        candidate = (root_resolved / leaf).resolve()
+    return candidate
+
+
 def _sort_files_for_selection(files: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Video files first (largest first), then remaining files alphabetically."""
 
@@ -136,7 +147,7 @@ def _download_file(
     rel_path = str(file_info.get("path") or file_info.get("Path") or f"file_{file_id}.dat")
     length = int(file_info.get("length", file_info.get("Length", 0)))
 
-    dest = dest_root / rel_path
+    dest = _safe_dest_path(dest_root, rel_path, f"file_{file_id}.dat")
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = _partial_path(dest)
 

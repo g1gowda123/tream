@@ -158,11 +158,16 @@ class X1337Provider(SearchProvider):
                 try:
                     resp = await client.get(f"{domain}{search_path}")
                     if resp.status_code == 200:
-                        got_ok_response = True
-                        if "table-list" in resp.text:
+                        body_lower = resp.text.lower()
+                        if "table-list" in body_lower:
+                            got_ok_response = True
                             html = resp.text
                             active_domain = domain
                             break
+                        if "no results were returned" in body_lower:
+                            got_ok_response = True
+                            break
+                        last_err = "blocked or unexpected HTML"
                     else:
                         last_err = f"HTTP {resp.status_code}"
                 except Exception as err:

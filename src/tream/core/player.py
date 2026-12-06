@@ -79,6 +79,8 @@ class MPVIPCClient:
     def __init__(self, ipc_path: str) -> None:
         self.ipc_path = ipc_path
         self._sock: socket.socket | None = None
+        self._req_id: int = 0
+        self._rx_buf: bytes = b""
 
     def connect(self) -> bool:
         if sys.platform == "win32":
@@ -100,6 +102,7 @@ class MPVIPCClient:
             except Exception:
                 pass
             self._sock = None
+        self._rx_buf = b""
 
     def get_time_pos(self) -> float | None:
         """Query MPV for current playback position in seconds."""
@@ -131,44 +134,64 @@ class MPVIPCClient:
         except (TypeError, ValueError):
             return None
 
-    def _get_property(self, name: str) -> Any:
-        """Query MPV for a property value; returns raw data or None."""
-        cmd = json.dumps({"command": ["get_property", name]}) + "\n"
+    def _request(self, command: list[Any], timeout: float = 0.6) -> dict[str, Any] | None:
+        """Send an IPC command with a request_id and wait for the matching reply (skipping events)."""
+        self._req_id += 1
+        req_id = self._req_id
+        payload = json.dumps({"command": command, "request_id": req_id}) + "\n"
 
         if sys.platform == "win32":
             try:
                 with open(self.ipc_path, "r+b", buffering=0) as pipe:
-                    pipe.write(cmd.encode("utf-8"))
-                    line = pipe.readline().decode("utf-8")
-                    data = json.loads(line)
-                    if data.get("error") == "success" and data.get("data") is not None:
-                        return data["data"]
+                    pipe.write(payload.encode("utf-8"))
+                    deadline = time.monotonic() + timeout
+                    while time.monotonic() < deadline:
+                        line = pipe.readline().decode("utf-8", errors="ignore").strip()
+                        if not line:
+                            break
+                        try:
+                            data = json.loads(line)
+                        except Exception:
+                            continue
+                        if isinstance(data, dict) and data.get("request_id") == req_id:
+                            return data
             except Exception:
                 return None
-        else:
-            if not self._sock and not self.connect():
-                return None
-            try:
-                assert self._sock is not None
-                self._sock.sendall(cmd.encode("utf-8"))
-                response = b""
-                start_recv = time.monotonic()
-                while b"\n" not in response and (time.monotonic() - start_recv < 0.5):
-                    chunk = self._sock.recv(1024)
-                    if not chunk:
-                        break
-                    response += chunk
-                for line in response.decode("utf-8", errors="ignore").splitlines():
+            return None
+
+        if not self._sock and not self.connect():
+            return None
+        try:
+            assert self._sock is not None
+            self._sock.sendall(payload.encode("utf-8"))
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                while b"\n" in self._rx_buf:
+                    raw_line, self._rx_buf = self._rx_buf.split(b"\n", 1)
+                    line = raw_line.decode("utf-8", errors="ignore").strip()
+                    if not line:
+                        continue
                     try:
                         data = json.loads(line)
-                        if data.get("error") == "success" and data.get("data") is not None:
-                            return data["data"]
                     except Exception:
-                        pass
-            except Exception:
-                self.close()
-                return None
+                        continue
+                    if isinstance(data, dict) and data.get("request_id") == req_id:
+                        return data
+                chunk = self._sock.recv(4096)
+                if not chunk:
+                    self.close()
+                    return None
+                self._rx_buf += chunk
+        except Exception:
+            self.close()
+            return None
+        return None
 
+    def _get_property(self, name: str) -> Any:
+        """Query MPV for a property value; returns raw data or None."""
+        data = self._request(["get_property", name])
+        if data and data.get("error") == "success" and data.get("data") is not None:
+            return data["data"]
         return None
 
     def get_property(self, name: str) -> Any:
@@ -176,26 +199,11 @@ class MPVIPCClient:
         return self._get_property(name)
 
     def send_command(self, *args: str) -> bool:
-        """Send a command to MPV over IPC without waiting for the reply."""
-        cmd = json.dumps({"command": list(args)}) + "\n"
-
-        if sys.platform == "win32":
-            try:
-                with open(self.ipc_path, "r+b", buffering=0) as pipe:
-                    pipe.write(cmd.encode("utf-8"))
-                    return True
-            except Exception:
-                return False
-
-        if not self._sock and not self.connect():
+        """Send a command to MPV over IPC and return True when MPV accepts it."""
+        data = self._request(list(args))
+        if data is None:
             return False
-        try:
-            assert self._sock is not None
-            self._sock.sendall(cmd.encode("utf-8"))
-            return True
-        except Exception:
-            self.close()
-            return False
+        return data.get("error") == "success"
 
 
 class _TerminalKeyListener(threading.Thread):
@@ -475,6 +483,11 @@ class PlayerRunner:
                 pos = ipc_client.get_time_pos()
                 if pos is not None and pos > 0:
                     self.last_position = pos
+                pl_pos = ipc_client.get_playlist_pos()
+                if pl_pos is not None:
+                    if self.last_playlist_pos is not None and pl_pos != self.last_playlist_pos:
+                        self.last_duration = 0.0
+                    self.last_playlist_pos = pl_pos
                 if self.last_duration <= 0:
                     dur = ipc_client.get_duration()
                     if dur is not None and dur > 0:
@@ -497,12 +510,19 @@ class PlayerRunner:
                     return
                 sub_ipc = MPVIPCClient(ipc_target)
                 try:
-                    for _ in range(20):
-                        if stop_polling.is_set():
-                            return
+                    # Wait for MPV to finish opening the stream before calling sub-add;
+                    # otherwise MPV rejects sub-add while the file is still demuxing.
+                    deadline = time.monotonic() + 45.0
+                    loaded = False
+                    while not stop_polling.is_set() and time.monotonic() < deadline:
                         if sys.platform == "win32" or sub_ipc.connect():
-                            break
-                        stop_polling.wait(0.2)
+                            tracks = sub_ipc.get_property("track-list/count")
+                            if isinstance(tracks, int) and tracks > 0:
+                                loaded = True
+                                break
+                        stop_polling.wait(0.25)
+                    if not loaded or stop_polling.is_set():
+                        return
                     has_sub = sub_ipc.get_property("sid")
                     mode = "cached" if isinstance(has_sub, int) and has_sub >= 1 else "select"
                     sub_ipc.send_command("sub-add", str(sub_path), mode)
@@ -532,7 +552,9 @@ class PlayerRunner:
             final_pos = ipc_client.get_time_pos()
             if final_pos is not None and final_pos > 0:
                 self.last_position = final_pos
-            self.last_playlist_pos = ipc_client.get_playlist_pos()
+            final_pl = ipc_client.get_playlist_pos()
+            if final_pl is not None:
+                self.last_playlist_pos = final_pl
             ipc_client.close()
 
             if sys.platform != "win32":

@@ -9,6 +9,7 @@ from tream.core.config import get_resume_path
 from tream.utils.cache import format_bytes
 
 VIDEO_EXTENSIONS = {".mkv", ".mp4", ".avi", ".webm", ".mov", ".m4v", ".ts", ".flv"}
+_SAMPLE_RE = re.compile(r"(?:^|[._/\- ])sample(?:[._ \-]|$)", re.IGNORECASE)
 
 # Episode marker regexes in descending order of specificity
 _PATTERNS = [
@@ -89,14 +90,20 @@ def group_and_sort_episodes(file_stats: list[dict[str, Any]]) -> dict[int, list[
     seasons: dict[int, list[EpisodeInfo]] = {}
     video_files_fallback: list[EpisodeInfo] = []
 
-    for file_stat in file_stats:
+    raw_videos: list[dict[str, Any]] = [
+        f
+        for f in file_stats
+        if Path(str(f.get("path") or f.get("Path") or "")).suffix.lower() in VIDEO_EXTENSIONS
+    ]
+    non_sample = [
+        f for f in raw_videos if not _SAMPLE_RE.search(Path(str(f.get("path") or f.get("Path") or "")).stem)
+    ]
+    candidate_videos = non_sample if non_sample else raw_videos
+
+    for file_stat in candidate_videos:
         path = file_stat.get("path") or file_stat.get("Path") or ""
         file_id = int(file_stat.get("id", file_stat.get("Id", 0)))
         size = int(file_stat.get("length", file_stat.get("Length", 0)))
-
-        ext = Path(path).suffix.lower()
-        if ext not in VIDEO_EXTENSIONS:
-            continue
 
         ep = parse_episode(path, file_id=file_id, size=size)
         if ep:

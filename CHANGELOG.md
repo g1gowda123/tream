@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.1.1
+- Skipped redundant TorrServer `POST /settings` restarts when configuration already matches (`~3.6s` faster startup), moved torrent-bundled subtitle downloads off the critical path for MPV, and eliminated duplicate byte-0 HTTP prewarm requests.
+- Fixed MPV IPC response desynchronization on async events (`request_id` matching), delayed `sub-add` until MPV finishes opening the stream (`track-list/count > 0`), and tracked live `playlist-pos` during playback so playlist auto-advance saves the actual episode watched.
+- Fixed single-video movies with `.srt`/`.jpg`/sample extras being misclassified as series sessions, and filtered sample videos when grouping episodes.
+- Enabled `/` live menu filtering across all ranked results (with multi-word matching) rather than only the current 10-item page.
+- Added download destination path-traversal sanitization, 12s per-provider search timeout cap, accurate 1337x block reporting, `Ctrl+C` cleanup for `-H`/`-c`/`--setup`, and `tream --doctor` / `--setup` hint fixes.
+
 ## 2.1.0
 - Replaced `Most stable` (`throughput_score`) with a bitrate-margin and saturating-swarm stability model (parsing season/episode ranges on batch packs, saturating diminishing seeder returns, weighting leecher contention, and penalizing oversized single episodes linearly).
 - Increased MPV underrun buffer recovery (`--cache-pause-wait=6`) so borderline swarms buffer cleanly instead of micro-stuttering every 2–4 seconds.

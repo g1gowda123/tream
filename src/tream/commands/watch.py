@@ -466,9 +466,10 @@ def _play_torrent_session(
             return ACTION_DONE
     runtime.last_loaded_infohash = infohash.lower()
 
-    if is_series or (cfg.get("series", {}).get("auto_group", True) and len(files) > 1):
+    if is_series or cfg.get("series", {}).get("auto_group", True):
         seasons = group_and_sort_episodes(files)
-        if seasons:
+        total_videos = sum(len(v) for v in seasons.values())
+        if seasons and (is_series or total_videos > 1):
             return _play_series_session(
                 runtime,
                 client,
@@ -532,17 +533,18 @@ def _play_movie_session(
 
     while True:
         stream_url = client.get_stream_url(infohash, file_id=file_id, filename=filename)
-        if start_pos <= 0.0 and cfg.get("playback", {}).get("prewarm", True):
-            threading.Thread(target=_prewarm_stream, args=(stream_url,), daemon=True).start()
-        sub_file = _download_torrent_subtitle(
-            client, infohash, _find_torrent_subtitle(files, video_rel, cfg)
-        )
+        bundled_entry = _find_torrent_subtitle(files, video_rel, cfg)
+        sub_file: Path | None = None
         sub_fetcher = None
-        if sub_file is None:
-            if _supports_async_subtitles(runtime.player_binary):
-                sub_fetcher = lambda: _fetch_subtitles_safe(title, cfg)
-            else:
-                sub_file = _fetch_subtitles_safe(title, cfg)
+        if _supports_async_subtitles(runtime.player_binary):
+            def _movie_sub_fetcher(entry=bundled_entry) -> Path | None:
+                return _download_torrent_subtitle(client, infohash, entry) or _fetch_subtitles_safe(title, cfg)
+
+            sub_fetcher = _movie_sub_fetcher
+        else:
+            if start_pos <= 0.0 and cfg.get("playback", {}).get("prewarm", True):
+                threading.Thread(target=_prewarm_stream, args=(stream_url,), daemon=True).start()
+            sub_file = _download_torrent_subtitle(client, infohash, bundled_entry) or _fetch_subtitles_safe(title, cfg)
 
         status("buffering...")
         runner = PlayerRunner(
@@ -622,12 +624,6 @@ def _play_series_session(
     ):
         start_pos = float(resume_state.get("timestamp", 0.0))
 
-    if start_pos <= 0.0 and cfg.get("playback", {}).get("prewarm", True):
-        ep_url = client.get_stream_url(
-            infohash, file_id=selected_ep.file_id, filename=Path(selected_ep.path).name
-        )
-        threading.Thread(target=_prewarm_stream, args=(ep_url,), daemon=True).start()
-
     total_episodes = sum(len(v) for v in seasons.values())
 
     while True:
@@ -640,33 +636,32 @@ def _play_series_session(
             base_stream_url_getter=lambda fid, fn: client.get_stream_url(infohash, file_id=fid, filename=fn),
         )
 
-        sub_file = _download_torrent_subtitle(
-            client,
-            infohash,
-            _find_torrent_subtitle(
-                files,
-                selected_ep.path,
-                cfg,
-                season=selected_ep.season,
-                episode=selected_ep.episode,
-            ),
+        bundled_entry = _find_torrent_subtitle(
+            files,
+            selected_ep.path,
+            cfg,
+            season=selected_ep.season,
+            episode=selected_ep.episode,
         )
+        sub_file: Path | None = None
         sub_fetcher = None
-        if sub_file is None:
-            sub_query = title if len(selected_ep.title.split()) < 2 else selected_ep.title
-            ep_s = selected_ep.season
-            ep_n = selected_ep.episode
-            if _supports_async_subtitles(runtime.player_binary):
-                sub_fetcher = lambda q=sub_query, s=ep_s, e=ep_n: _fetch_subtitles_safe(
+        sub_query = title if len(selected_ep.title.split()) < 2 else selected_ep.title
+        ep_s = selected_ep.season
+        ep_n = selected_ep.episode
+        if _supports_async_subtitles(runtime.player_binary):
+            def _ep_sub_fetcher(entry=bundled_entry, q=sub_query, s=ep_s, e=ep_n) -> Path | None:
+                return _download_torrent_subtitle(client, infohash, entry) or _fetch_subtitles_safe(
                     q, cfg, season=s, episode=e
                 )
-            else:
-                sub_file = _fetch_subtitles_safe(
-                    sub_query,
-                    cfg,
-                    season=ep_s,
-                    episode=ep_n,
-                )
+
+            sub_fetcher = _ep_sub_fetcher
+        else:
+            sub_file = _download_torrent_subtitle(client, infohash, bundled_entry) or _fetch_subtitles_safe(
+                sub_query,
+                cfg,
+                season=ep_s,
+                episode=ep_n,
+            )
 
         status("buffering...")
         runner = PlayerRunner(

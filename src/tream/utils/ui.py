@@ -416,34 +416,44 @@ def _interactive_menu(
     choices: Sequence[Choice | Separator],
     multi: bool = False,
     detail_getter: Callable[[Any], str] | None = None,
+    filter_choices: Sequence[Choice] | None = None,
 ) -> Any:
     items = list(choices)
+    pool_items = list(filter_choices) if filter_choices is not None else None
     selectable = [i for i, c in enumerate(items) if not isinstance(c, Separator) and not c.disabled]
     if not selectable:
         return [] if multi else None
+    pool_selectable = (
+        [i for i, c in enumerate(pool_items) if not isinstance(c, Separator) and not c.disabled]
+        if pool_items is not None
+        else selectable
+    )
 
     cursor = selectable[0]
     checked: set[int] = {i for i in selectable if getattr(items[i], "checked", False)}
     filter_mode = False
     filter_text = ""
+    was_filtering = False
     out = sys.stderr
     color = _supports_color(out)
 
-    def _visible_state() -> tuple[list[int], list[int]]:
+    def _visible_state() -> tuple[list[Choice | Separator], list[int], list[int]]:
         if not filter_text:
-            return list(range(len(items))), list(selectable)
-        needle = filter_text.lower()
-        vis_sel = [i for i in selectable if needle in items[i].title.lower()]
-        return vis_sel, vis_sel
+            return items, list(range(len(items))), list(selectable)
+        active = pool_items if pool_items is not None else items
+        active_sel = pool_selectable if pool_items is not None else selectable
+        tokens = filter_text.lower().split()
+        vis_sel = [i for i in active_sel if all(tok in active[i].title.lower() for tok in tokens)]
+        return active, vis_sel, vis_sel
 
-    def _sync_cursor(vis_sel: list[int]) -> None:
+    def _sync_cursor(vis_sel: list[int], force_reset: bool = False) -> None:
         nonlocal cursor
-        if vis_sel and cursor not in vis_sel:
+        if vis_sel and (force_reset or cursor not in vis_sel):
             cursor = vis_sel[0]
 
     def _move(delta: int, wrap: bool = True) -> None:
         nonlocal cursor
-        _, vis_sel = _visible_state()
+        _, _, vis_sel = _visible_state()
         if not vis_sel:
             return
         if cursor not in vis_sel:
@@ -464,9 +474,11 @@ def _interactive_menu(
         out.write(f"\x1b[{rows}A\x1b[J")
 
     def _render() -> None:
-        nonlocal prev_plain_lengths
-        vis_indices, vis_sel = _visible_state()
-        _sync_cursor(vis_sel)
+        nonlocal prev_plain_lengths, was_filtering
+        active_items, vis_indices, vis_sel = _visible_state()
+        is_filtering = bool(filter_text)
+        _sync_cursor(vis_sel, force_reset=(pool_items is not None and is_filtering != was_filtering))
+        was_filtering = is_filtering
         term_size = shutil.get_terminal_size((100, 24))
         _erase_previous(term_size.columns)
 
@@ -474,7 +486,7 @@ def _interactive_menu(
 
         detail_lines: list[str] = []
         if detail_getter is not None and vis_sel and cursor in vis_sel:
-            detail_raw = detail_getter(items[cursor].value)
+            detail_raw = detail_getter(active_items[cursor].value)
             if detail_raw:
                 for line in detail_raw.splitlines():
                     wrapped = textwrap.wrap(line.strip(), width=max_cols) or [""]
@@ -518,7 +530,7 @@ def _interactive_menu(
             plain_lengths.append(len(f"  {empty_msg}"))
 
         for idx in window:
-            item = items[idx]
+            item = active_items[idx]
             if isinstance(item, Separator) or item.disabled:
                 label = _clip_line(item.title, max_cols - 2)
                 lines.append(f"\x1b[2m  {label}\x1b[0m" if color else f"  {label}")
@@ -584,7 +596,7 @@ def _interactive_menu(
             key = _read_ui_key(resize_fd=resize_r)
             if key == "RESIZE":
                 continue
-            _, vis_sel = _visible_state()
+            active_items, _, vis_sel = _visible_state()
             if filter_mode:
                 if key == "UP":
                     _move(-1)
@@ -596,34 +608,35 @@ def _interactive_menu(
                     _move(10, wrap=False)
                 elif key == "BACKSPACE":
                     filter_text = filter_text[:-1]
-                    _, vis_sel = _visible_state()
-                    _sync_cursor(vis_sel)
+                    _, _, vis_sel = _visible_state()
+                    _sync_cursor(vis_sel, force_reset=(pool_items is not None and not filter_text))
                 elif key == "ESC":
                     filter_text = ""
                     filter_mode = False
-                    _, vis_sel = _visible_state()
-                    _sync_cursor(vis_sel)
+                    _, _, vis_sel = _visible_state()
+                    _sync_cursor(vis_sel, force_reset=(pool_items is not None))
                 elif key == "ENTER":
                     if vis_sel and cursor in vis_sel:
-                        return items[cursor].value
+                        return active_items[cursor].value
                     filter_text = ""
                     filter_mode = False
-                    _, vis_sel = _visible_state()
-                    _sync_cursor(vis_sel)
+                    _, _, vis_sel = _visible_state()
+                    _sync_cursor(vis_sel, force_reset=(pool_items is not None))
                 elif len(key) == 1 and key.isprintable():
+                    prev_empty = not filter_text
                     filter_text += key
-                    _, vis_sel = _visible_state()
-                    _sync_cursor(vis_sel)
+                    _, _, vis_sel = _visible_state()
+                    _sync_cursor(vis_sel, force_reset=(pool_items is not None and prev_empty))
                 continue
 
             if not multi and key == "/":
                 filter_mode = True
                 continue
             if not multi and key in ("1", "2", "3", "4", "5", "6", "7", "8", "9"):
-                quick_items = [i for i in vis_sel if getattr(items[i], "quick_pick", True)]
+                quick_items = [i for i in vis_sel if getattr(active_items[i], "quick_pick", True)]
                 pick_pos = int(key) - 1
                 if 0 <= pick_pos < len(quick_items):
-                    return items[quick_items[pick_pos]].value
+                    return active_items[quick_items[pick_pos]].value
             if key in ("UP", "k"):
                 _move(-1)
             elif key in ("DOWN", "j"):
@@ -650,12 +663,12 @@ def _interactive_menu(
                 if multi:
                     return [items[i].value for i in selectable if i in checked]
                 if vis_sel and cursor in vis_sel:
-                    return items[cursor].value
+                    return active_items[cursor].value
             elif key == "ESC":
                 if filter_text:
                     filter_text = ""
-                    _, vis_sel = _visible_state()
-                    _sync_cursor(vis_sel)
+                    _, _, vis_sel = _visible_state()
+                    _sync_cursor(vis_sel, force_reset=(pool_items is not None))
                 else:
                     return None
             elif key == "q":
@@ -682,8 +695,15 @@ def select(
     choices: Sequence[Choice | Separator],
     use_indicator: bool = True,
     detail_getter: Callable[[Any], str] | None = None,
+    filter_choices: Sequence[Choice] | None = None,
 ) -> Any:
-    return _interactive_menu(prompt, choices, multi=False, detail_getter=detail_getter)
+    return _interactive_menu(
+        prompt,
+        choices,
+        multi=False,
+        detail_getter=detail_getter,
+        filter_choices=filter_choices,
+    )
 
 
 def checkbox(prompt: str, choices: Sequence[Choice | Separator]) -> list[Any] | None:

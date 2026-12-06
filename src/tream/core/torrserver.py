@@ -285,6 +285,10 @@ class TorrServerClient:
             merged["DisablePEX"] = False
             merged["DisableUpload"] = False
 
+            # Avoid a ~3.5s BitTorrent engine restart when TorrServer already matches
+            if current and all(current.get(k) == v for k, v in merged.items()):
+                return True
+
             payload = {"action": "set", "sets": merged}
             resp = http.post(url, json=payload)
             return resp.status_code == 200
@@ -413,21 +417,25 @@ def install_torrserver() -> Path:
     part_path = bin_dir / f"{bin_name}.part"
 
     direct_url = f"{_TORRSERVER_DOWNLOAD_BASE}/{asset_name}"
-    with httpx.Client(timeout=30.0, follow_redirects=True, headers={"User-Agent": "tream"}) as client:
-        try:
-            _download_binary(client, direct_url, part_path)
-        except Exception:
-            rel_resp = client.get(_TORRSERVER_RELEASES_API)
-            rel_resp.raise_for_status()
-            assets = rel_resp.json().get("assets", [])
-            match = next((a for a in assets if a.get("name") == asset_name), None)
-            if not match or not match.get("browser_download_url"):
-                raise RuntimeError(f"Release asset '{asset_name}' not found in latest TorrServer release")
-            _download_binary(client, match["browser_download_url"], part_path)
+    try:
+        with httpx.Client(timeout=30.0, follow_redirects=True, headers={"User-Agent": "tream"}) as client:
+            try:
+                _download_binary(client, direct_url, part_path)
+            except Exception:
+                rel_resp = client.get(_TORRSERVER_RELEASES_API)
+                rel_resp.raise_for_status()
+                assets = rel_resp.json().get("assets", [])
+                match = next((a for a in assets if a.get("name") == asset_name), None)
+                if not match or not match.get("browser_download_url"):
+                    raise RuntimeError(f"Release asset '{asset_name}' not found in latest TorrServer release")
+                _download_binary(client, match["browser_download_url"], part_path)
 
-    if sys.platform != "win32":
-        os.chmod(part_path, 0o755)
-    part_path.replace(dest_path)
+        if sys.platform != "win32":
+            os.chmod(part_path, 0o755)
+        part_path.replace(dest_path)
+    except Exception:
+        part_path.unlink(missing_ok=True)
+        raise
     return dest_path
 
 

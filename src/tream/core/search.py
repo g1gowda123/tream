@@ -130,7 +130,7 @@ async def search_all(
 
     logger.debug("Querying providers: %s for %r", [p.name for p in providers], query)
 
-    tasks = [asyncio.create_task(p.search(query)) for p in providers]
+    tasks = [asyncio.create_task(asyncio.wait_for(p.search(query), timeout=12.0)) for p in providers]
     raw_results = await asyncio.gather(*tasks, return_exceptions=True)
 
     all_items: list[SearchResult] = []

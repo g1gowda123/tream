@@ -345,12 +345,19 @@ def interactive_pick_result(
 
         choices.append(Choice(title="  [Cancel / Exit]", value=None, quick_pick=False))
 
+        full_pool = (
+            [Choice(title=_format_result_label(r, i), value=r) for i, r in enumerate(active_list, start=1)]
+            if len(active_list) > len(current_page_items)
+            else None
+        )
+
         try:
             selection = select(
                 "Select result to stream:",
                 choices=choices,
                 use_indicator=True,
                 detail_getter=_format_result_detail,
+                filter_choices=full_pool,
             )
         except (KeyboardInterrupt, EOFError):
             console.clear()

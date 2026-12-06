@@ -981,6 +981,25 @@ def test_play_movie_session_prewarms_on_fresh_start(monkeypatch):
         allow_result_loop=False,
     )
     assert action == w.ACTION_DONE
+    assert prewarmed == []  # async-subtitle MPV launches directly without duplicate byte-0 GET
+
+    vlc_rt = _FakeRuntime()
+    vlc_rt.player_binary = "vlc"
+
+    action_vlc = w._play_movie_session(
+        vlc_rt,
+        _FakeTSClient(),
+        [{"id": 1, "path": "movie.mkv", "length": 1000}],
+        f"magnet:?xt=urn:btih:{HASH_A}",
+        "Movie",
+        HASH_A,
+        _base_cfg(),
+        resume_seconds=0.0,
+        verbose=False,
+        once=True,
+        allow_result_loop=False,
+    )
+    assert action_vlc == w.ACTION_DONE
     assert prewarmed == ["http://127.0.0.1:8090/stream/fake"]
 
 
@@ -1509,6 +1528,8 @@ def test_async_mpv_sub_add_and_watch_runtime_prestart(monkeypatch, tmp_path):
             return 0
 
         def get_property(self, name):
+            if name == "track-list/count":
+                return 2
             if name == "sid":
                 return fake_sid["val"]
             return None
@@ -1598,3 +1619,126 @@ def test_throughput_score_prefers_lower_bitrate_and_handles_season_batches():
     ordered = sort_results([bloated, compact, season_pack], "stable")
     assert ordered[0] is season_pack
     assert ordered.index(compact) < ordered.index(bloated)
+
+
+def test_prepublish_polish_fixes(monkeypatch, tmp_path):
+    from tream.commands import download as dl
+    from tream.commands import watch as w
+    from tream.core import player as p
+    from tream.core import series as ser
+    from tream.core import torrserver as ts
+    from tream.utils import ui
+
+    # 1. Path traversal guard in download destination paths
+    dest_root = tmp_path / "downloads"
+    escaped = dl._safe_dest_path(dest_root, "../../etc/passwd", "fallback.dat")
+    assert escaped == dest_root.resolve() / "passwd"
+    abs_escaped = dl._safe_dest_path(dest_root, "/tmp/evil.mkv", "fallback.dat")
+    assert abs_escaped.is_relative_to(dest_root.resolve())
+    normal = dl._safe_dest_path(dest_root, "Show/ep1.mkv", "fallback.dat")
+    assert normal == dest_root.resolve() / "Show" / "ep1.mkv"
+
+    # 2. Sample videos ignored when main video exists; single movie+subs stays movie session
+    seasons = ser.group_and_sort_episodes([
+        {"id": 1, "path": "Movie/Movie.2024.1080p.mp4", "length": 1_500_000_000},
+        {"id": 2, "path": "Movie/sample.mp4", "length": 15_000_000},
+        {"id": 3, "path": "Movie/Subs/en.srt", "length": 40_000},
+        {"id": 4, "path": "Movie/poster.jpg", "length": 50_000},
+    ])
+    assert len(seasons) == 1
+    assert len(seasons[1]) == 1
+    assert seasons[1][0].file_id == 1
+
+    called_mode: list[str] = []
+    monkeypatch.setattr(w, "_play_movie_session", lambda *a, **k: called_mode.append("movie") or w.ACTION_DONE)
+    monkeypatch.setattr(w, "_play_series_session", lambda *a, **k: called_mode.append("series") or w.ACTION_DONE)
+
+    class _MovieWithExtrasClient(_FakeTSClient):
+        def wait_for_files(self, infohash, timeout=30.0):
+            return [
+                {"id": 1, "path": "Sintel.mp4", "length": 140_000_000},
+                {"id": 2, "path": "Subs/rum.srt", "length": 2000},
+                {"id": 3, "path": "www.YTS.MX.jpg", "length": 50000},
+            ]
+
+    class _MovieRuntime(_FakeRuntime):
+        def client(self):
+            return _MovieWithExtrasClient()
+
+    w._play_torrent_session(
+        _MovieRuntime(),
+        f"magnet:?xt=urn:btih:{HASH_A}",
+        "Sintel",
+        HASH_A,
+        _base_cfg(),
+        is_series=False,
+        resume_seconds=0.0,
+        forced_season=None,
+        forced_episode=None,
+        verbose=False,
+        once=True,
+        allow_result_loop=False,
+    )
+    assert called_mode == ["movie"]
+
+    # 3. configure_settings skips redundant POST /settings set when settings already match
+    posted_actions: list[str] = []
+
+    class _FakeHttp:
+        def post(self, url, json=None, **kw):
+            posted_actions.append(json["action"])
+            if json["action"] == "get":
+                return SimpleNamespace(
+                    status_code=200,
+                    json=lambda: {
+                        "CacheSize": 256 * 1024 * 1024,
+                        "PreloadCache": 0,
+                        "ConnectionsLimit": 800,
+                        "UseDisk": False,
+                        "DisableDHT": False,
+                        "ReaderReadAHead": 95,
+                        "ResponsiveMode": True,
+                        "RetrackersMode": 1,
+                        "DefaultTrackers": ts._DEFAULT_TORRSERVER_TRACKERS,
+                        "TorrentDisconnectTimeout": 30,
+                        "EnableLPD": True,
+                        "DisableTCP": False,
+                        "DisableUTP": False,
+                        "DisablePEX": False,
+                        "DisableUpload": False,
+                    },
+                )
+            return SimpleNamespace(status_code=200)
+
+    tsc = ts.TorrServerClient(port=8090)
+    monkeypatch.setattr(tsc, "_http", lambda: _FakeHttp())
+    assert tsc.configure_settings(buffer_bytes=256 * 1024 * 1024) is True
+    assert posted_actions == ["get"]
+
+    # 4. Full-pool multi-word `/` filter across pages in select()
+    page_choices = [ui.Choice("Alpha 720p", "p1")]
+    all_choices = [ui.Choice("Alpha 720p", "p1"), ui.Choice("[SubsPlease] Beta 1080p", "p2")]
+    keys = iter(["/", "1", "0", "8", "0", " ", "b", "e", "t", "a", "ENTER"])
+    monkeypatch.setattr(ui, "_read_ui_key", lambda resize_fd=None: next(keys))
+    assert ui.select("Pick:", page_choices, filter_choices=all_choices) == "p2"
+
+    # 5. MPVIPCClient skips async events and matches request_id
+    class _FakeSock:
+        def __init__(self):
+            self.sent = []
+            self.chunks = [
+                b'{"event":"start-file"}\n{"event":"file-loaded"}\n{"data":42.5,"request_id":1,"error":"success"}\n'
+            ]
+
+        def sendall(self, data):
+            self.sent.append(data)
+
+        def recv(self, n):
+            return self.chunks.pop(0) if self.chunks else b""
+
+        def close(self):
+            pass
+
+    ipc = p.MPVIPCClient("/tmp/fake.sock")
+    ipc._sock = _FakeSock()
+    assert ipc.get_time_pos() == 42.5

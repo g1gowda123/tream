@@ -10,6 +10,8 @@ DEFAULT_TRACKERS: list[str] = [
     "udp://open.demonii.com:1337/announce",
     "udp://exodus.desync.com:6969/announce",
     "udp://explodie.org:6969/announce",
+    "http://nyaa.tracker.wf:7777/announce",
+    "https://tracker.tamersunion.org:443/announce",
 ]
 
 _HEX_40_RE = re.compile(r"^[0-9a-fA-F]{40}$")

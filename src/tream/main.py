@@ -125,110 +125,112 @@ def run_cli(argv: list[str] | None = None) -> int:
     elif ns.anime:
         provider_override = ["nyaa"]
 
-    if ns.setup:
-        from tream.core.torrserver import find_torrserver_binary, install_torrserver
-        from tream.utils.logging import spinner
+    try:
+        if ns.setup:
+            from tream.core.config import load_config
+            from tream.core.torrserver import find_torrserver_binary, install_torrserver
+            from tream.utils.logging import spinner
 
-        existing = find_torrserver_binary()
-        if existing:
-            status(f"TorrServer already available at {existing}")
+            configured_bin = load_config().get("general", {}).get("torrserver_binary", "torrserver")
+            existing = find_torrserver_binary(configured_bin)
+            if existing:
+                status(f"TorrServer already available at {existing}")
+                return 0
+            with spinner("downloading torrserver..."):
+                try:
+                    path = install_torrserver()
+                except Exception as err:
+                    return _fail(f"failed to install torrserver: {err}")
+            status(f"installed TorrServer to {path}")
             return 0
-        with spinner("downloading torrserver..."):
-            try:
-                path = install_torrserver()
-            except Exception as err:
-                return _fail(f"failed to install torrserver: {err}")
-        status(f"installed TorrServer to {path}")
-        return 0
 
-    if ns.doctor:
-        from tream.commands.doctor import run_doctor
+        if ns.doctor:
+            from tream.commands.doctor import run_doctor
 
-        return run_doctor(network=ns.network)
+            return run_doctor(network=ns.network)
 
-    if ns.update:
-        from tream.commands.update import run_update
+        if ns.update:
+            from tream.commands.update import run_update
 
-        return run_update()
+            return run_update()
 
-    if ns.continue_last:
-        from tream.commands.history import run_continue
+        if ns.continue_last:
+            from tream.commands.history import run_continue
 
-        return run_continue(
-            buffer_override=ns.buffer,
-            player_override=ns.player,
-            verbose=ns.verbose,
-            once=ns.once,
-        )
-
-    if ns.history:
-        from tream.commands.history import clear_history, load_history, run_history
-
-        if ns.clear:
-            removed = clear_history()
-            return 0 if removed >= 0 else 1
-        if ns.as_json:
-            print(json.dumps(load_history(), indent=2))
-            return 0
-        return run_history(
-            buffer_override=ns.buffer,
-            player_override=ns.player,
-            verbose=ns.verbose,
-            once=ns.once,
-        )
-
-    if ns.clear:
-        return _fail("--clear must be used together with -H/--history")
-
-    if not ns.download:
-        if ns.output is not None:
-            return _fail("-o/--output can only be used together with -d/--download")
-        if ns.all_files or ns.overwrite:
-            return _fail("-a/--all-files and --overwrite can only be used together with -d/--download")
-
-    args = list(ns.query_args or [])
-    magnet_ref = ns.magnet
-    if magnet_ref is None and len(args) == 1 and looks_like_torrent_ref(args[0]):
-        magnet_ref = args[0]
-        args = []
-
-    if magnet_ref is not None:
-        if ns.download:
-            from tream.commands.download import download_magnet, resolve_download_target
-
-            query, folder = resolve_download_target(args, explicit=ns.output)
-            return download_magnet(
-                magnet_ref,
-                title=query,
-                target_folder=folder,
+            return run_continue(
                 buffer_override=ns.buffer,
-                all_files=ns.all_files,
-                overwrite=ns.overwrite,
+                player_override=ns.player,
+                verbose=ns.verbose,
+                once=ns.once,
             )
 
-        from tream.commands.watch import stream_magnet
+        if ns.history:
+            from tream.commands.history import clear_history, load_history, run_history
 
-        return stream_magnet(
-            magnet_ref,
-            title=" ".join(args),
-            is_series=is_series,
-            buffer_override=ns.buffer,
-            player_override=ns.player,
-            forced_season=ns.season,
-            forced_episode=ns.episode,
-            verbose=ns.verbose,
-            once=ns.once,
-        )
+            if ns.clear:
+                removed = clear_history()
+                return 0 if removed >= 0 else 1
+            if ns.as_json:
+                print(json.dumps(load_history(), indent=2))
+                return 0
+            return run_history(
+                buffer_override=ns.buffer,
+                player_override=ns.player,
+                verbose=ns.verbose,
+                once=ns.once,
+            )
 
-    if not args:
-        if not sys.stdin.isatty():
-            return _fail("no search query provided. Run 'tream --help' for usage.")
-        query = _prompt_query()
-        if not query:
-            return 1
-        args = [query]
+        if ns.clear:
+            return _fail("--clear must be used together with -H/--history")
 
-    try:
+        if not ns.download:
+            if ns.output is not None:
+                return _fail("-o/--output can only be used together with -d/--download")
+            if ns.all_files or ns.overwrite:
+                return _fail("-a/--all-files and --overwrite can only be used together with -d/--download")
+
+        args = list(ns.query_args or [])
+        magnet_ref = ns.magnet
+        if magnet_ref is None and len(args) == 1 and looks_like_torrent_ref(args[0]):
+            magnet_ref = args[0]
+            args = []
+
+        if magnet_ref is not None:
+            if ns.download:
+                from tream.commands.download import download_magnet, resolve_download_target
+
+                query, folder = resolve_download_target(args, explicit=ns.output)
+                return download_magnet(
+                    magnet_ref,
+                    title=query,
+                    target_folder=folder,
+                    buffer_override=ns.buffer,
+                    all_files=ns.all_files,
+                    overwrite=ns.overwrite,
+                )
+
+            from tream.commands.watch import stream_magnet
+
+            return stream_magnet(
+                magnet_ref,
+                title=" ".join(args),
+                is_series=is_series,
+                buffer_override=ns.buffer,
+                player_override=ns.player,
+                forced_season=ns.season,
+                forced_episode=ns.episode,
+                verbose=ns.verbose,
+                once=ns.once,
+            )
+
+        if not args:
+            if not sys.stdin.isatty():
+                return _fail("no search query provided. Run 'tream --help' for usage.")
+            query = _prompt_query()
+            if not query:
+                return 1
+            args = [query]
+
         if ns.download:
             from tream.commands.download import resolve_download_target, run_download
 
