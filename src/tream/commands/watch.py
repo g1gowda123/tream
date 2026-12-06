@@ -457,6 +457,12 @@ def _play_series_session(
     if resume_state and resume_state.get("episode") == selected_ep.episode and start_pos == 0.0:
         start_pos = float(resume_state.get("timestamp", 0.0))
 
+    if start_pos <= 0.0 and cfg.get("playback", {}).get("prewarm", True):
+        ep_url = client.get_stream_url(
+            infohash, file_id=selected_ep.file_id, filename=Path(selected_ep.path).name
+        )
+        threading.Thread(target=_prewarm_stream, args=(ep_url,), daemon=True).start()
+
     while True:
         episodes = seasons[selected_ep.season]
         ep_index = episodes.index(selected_ep)
@@ -739,8 +745,12 @@ def _start_prewarm(
     forced_season: int | None = None,
     forced_episode: int | None = None,
 ) -> None:
-    """Begin fetching the target episode (or first episode) while the user picks."""
+    """Begin fetching the target episode when it is already known (forced, resumed, or single-file)."""
     if not cfg.get("playback", {}).get("prewarm", True):
+        return
+
+    total_episodes = sum(len(v) for v in seasons.values())
+    if total_episodes > 1 and forced_episode is None and not resume_state:
         return
 
     target = _pick_prewarm_episode(

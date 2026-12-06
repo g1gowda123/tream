@@ -1112,3 +1112,37 @@ def test_update_detects_uv_tool_env(monkeypatch):
 
     assert upd.run_update() == 0
     assert ran == [["uv", "tool", "upgrade", "tream"]]
+
+
+def test_start_prewarm_skips_blind_guess_on_multi_episode_pack(monkeypatch):
+    from tream.commands import watch as w
+    from tream.core.series import EpisodeInfo
+
+    ep1 = EpisodeInfo(file_id=1, path="S01E01.mkv", season=1, episode=1, size=0, title="a")
+    ep2 = EpisodeInfo(file_id=2, path="S01E02.mkv", season=1, episode=2, size=0, title="b")
+    seasons = {1: [ep1, ep2]}
+    started: list[tuple] = []
+
+    class _FakeThread:
+        def __init__(self, target=None, args=(), daemon=None):
+            started.append(args)
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(w.threading, "Thread", _FakeThread)
+    client = _FakeTSClient()
+
+    # Multi-episode without resume or --episode: do NOT prewarm Ep 1 blindly
+    w._start_prewarm(client, HASH_A, seasons, {"playback": {"prewarm": True}}, resume_state=None)
+    assert started == []
+
+    # With resume or --episode: DO prewarm the known target
+    w._start_prewarm(
+        client,
+        HASH_A,
+        seasons,
+        {"playback": {"prewarm": True}},
+        resume_state={"season": 1, "episode": 2},
+    )
+    assert len(started) == 1
