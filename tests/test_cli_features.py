@@ -862,8 +862,8 @@ def test_mpv_does_not_set_giant_stream_buffer_size(monkeypatch):
     runner.play("http://127.0.0.1:8090/stream/movie.mkv")
 
     assert any(arg.startswith("--demuxer-max-bytes=") for arg in captured_cmd)
-    assert "--cache-pause-initial=yes" in captured_cmd
-    assert "--cache-pause-wait=3" in captured_cmd
+    assert "--cache-pause-initial=no" in captured_cmd
+    assert "--cache-pause-wait=2" in captured_cmd
     assert not any(arg.startswith("--stream-buffer-size=") for arg in captured_cmd)
 
 

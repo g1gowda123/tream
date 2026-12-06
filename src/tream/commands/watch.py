@@ -130,8 +130,7 @@ class WatchRuntime:
         if self._client is not None:
             self._client.close()
             self._client = None
-        if stop_torrserver():
-            status("cleaning up...")
+        stop_torrserver()
 
 
 def watch_stream(

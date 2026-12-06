@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.9
+- Added `knaben` provider (`api.knaben.org/v1`) to default search sources for multi-tracker coverage and live scraped seeder counts.
+- Removed initial `--cache-pause-initial=yes` delay in MPV (`--cache-pause-initial=no --cache-pause-wait=2`) so the first frame displays immediately.
+- Sped up TorrServer teardown on quit (`0.4s` SIGTERM timeout before SIGKILL, since TorrServer runs in RAM).
+
 ## 1.0.8
 - Added `SUB`/`DUB`/`DUAL`/`RAW` tag detection (`SearchResult.audio_sub`), visible row badges, a `[Filter Sub/Dub]` picker filter, and an `Audio` column in `--list`.
 - Reordered picker rows so size, seeders, quality, and sub/dub tags appear before the title instead of getting truncated.

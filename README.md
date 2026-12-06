@@ -6,7 +6,7 @@ Stream and download torrents straight from your terminal.
 
 ## Features
 
-- **Concurrent search** across YTS, Apibay, Nyaa, 1337x, and Torznab (Jackett / Prowlarr)
+- **Concurrent search** across YTS, Apibay, Nyaa, Knaben, 1337x, and Torznab (Jackett / Prowlarr)
 - **Interactive picker** with pagination, resolution filter, and sorting (seeders, throughput/stability, size, quality, title)
 - **Series & anime mode (`-s`)** with season/episode grouping, MPV playlists, auto-advance, and per-torrent resume
 - **Terminal playback controls** (`n`/`p`/`q`/`Space`/arrows forwarded to MPV over IPC)
@@ -152,7 +152,7 @@ Config path:
 tream config show
 tream config get playback.buffer
 tream config set playback.buffer 512M
-tream config set search.providers "[yts, apibay, nyaa, 1337x]"
+tream config set search.providers "[yts, apibay, nyaa, knaben, 1337x]"
 tream config path
 tream config validate
 ```
@@ -173,7 +173,7 @@ prewarm = true
 responsive_mode = true
 
 [search]
-providers = ["yts", "apibay", "nyaa"]
+providers = ["yts", "apibay", "nyaa", "knaben"]
 max_results = 40
 fuzzy = true
 min_seeders = 0

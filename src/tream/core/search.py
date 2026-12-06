@@ -12,6 +12,7 @@ _PROVIDER_SPECS: dict[str, tuple[str, str]] = {
     "apibay": ("tream.providers.apibay", "ApibayProvider"),
     "1337x": ("tream.providers.x1337", "X1337Provider"),
     "nyaa": ("tream.providers.nyaa", "NyaaProvider"),
+    "knaben": ("tream.providers.knaben", "KnabenProvider"),
     "torznab": ("tream.providers.torznab", "TorznabProvider"),
 }
 
@@ -83,7 +84,7 @@ def get_enabled_providers(
     if providers_override:
         provider_names = providers_override
     else:
-        provider_names = cfg.get("search", {}).get("providers", ["yts", "apibay", "nyaa"])
+        provider_names = cfg.get("search", {}).get("providers", ["yts", "apibay", "nyaa", "knaben"])
 
     providers: list[SearchProvider] = []
     for name in provider_names:

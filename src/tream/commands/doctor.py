@@ -98,7 +98,7 @@ async def _probe_all(providers: list[Any]) -> list[int]:
 
 def _check_providers(cfg: dict[str, Any], network: bool) -> list[tuple[str, str, str]]:
     checks: list[tuple[str, str, str]] = []
-    names = cfg.get("search", {}).get("providers", ["yts", "apibay", "nyaa"])
+    names = cfg.get("search", {}).get("providers", ["yts", "apibay", "nyaa", "knaben"])
     unknown = unknown_provider_names(names)
     if unknown:
         checks.append(("fail", f"unknown provider(s): {', '.join(unknown)}", f"valid providers: {', '.join(PROVIDER_NAMES)}"))

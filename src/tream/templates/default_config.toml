@@ -12,7 +12,7 @@ prewarm = true
 responsive_mode = true
 
 [search]
-providers = ["yts", "apibay", "nyaa"]
+providers = ["yts", "apibay", "nyaa", "knaben"]
 max_results = 40
 fuzzy = true
 min_seeders = 0

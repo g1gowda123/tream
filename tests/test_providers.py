@@ -296,3 +296,47 @@ async def test_nyaa_provider_html_mirror_fallback():
         assert results[0].category == "Anime - English-translated"
     finally:
         httpx.AsyncClient = original_client
+
+
+@pytest.mark.asyncio
+async def test_knaben_provider():
+    from tream.providers.knaben import KnabenProvider
+
+    mock_response = {
+        "hits": [
+            {
+                "title": "Severance - S01 - Mp4 x264 AC3 1080p",
+                "hash": "34FF1FAE9661D72152FB1FC31E27C15297072654",
+                "magnetUrl": "magnet:?xt=urn:btih:34FF1FAE9661D72152FB1FC31E27C15297072654&dn=Severance",
+                "bytes": 10575330041,
+                "liveSeeders": 826,
+                "livePeers": 331,
+                "seeders": 914,
+                "peers": 364,
+                "category": "TV / HD",
+            }
+        ]
+    }
+
+    async def mock_handler(request):
+        return httpx.Response(200, json=mock_response)
+
+    transport = httpx.MockTransport(mock_handler)
+    provider = KnabenProvider()
+    original_client = httpx.AsyncClient
+
+    def custom_client(**kwargs):
+        kwargs["transport"] = transport
+        return original_client(**kwargs)
+
+    httpx.AsyncClient = custom_client
+    try:
+        results = await provider.search("severance")
+        assert len(results) == 1
+        assert results[0].provider == "knaben"
+        assert results[0].seeders == 826
+        assert results[0].leechers == 331
+        assert results[0].quality == "1080P"
+        assert results[0].size == 10575330041
+    finally:
+        httpx.AsyncClient = original_client

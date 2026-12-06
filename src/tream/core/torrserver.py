@@ -180,7 +180,7 @@ def stop_torrserver() -> bool:
             except Exception:
                 proc.terminate()
 
-        proc.wait(timeout=3.0)
+        proc.wait(timeout=0.4)
     except subprocess.TimeoutExpired:
         if sys.platform == "win32":
             proc.kill()
@@ -189,6 +189,10 @@ def stop_torrserver() -> bool:
                 os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
             except Exception:
                 proc.kill()
+        try:
+            proc.wait(timeout=0.5)
+        except Exception:
+            pass
     except Exception:
         pass
 

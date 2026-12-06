@@ -36,6 +36,7 @@ src/tream/
     yts.py                 YTS JSON API (with domain fallbacks)
     apibay.py              Apibay JSON API
     nyaa.py                Nyaa RSS + HTML mirror fallback
+    knaben.py              Knaben multi-tracker JSON API (with live seed counts)
     x1337.py               1337x HTML scraper (`html.parser`)
     torznab.py             Jackett / Prowlarr Torznab XML feed
   utils/
