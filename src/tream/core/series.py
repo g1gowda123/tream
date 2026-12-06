@@ -22,8 +22,8 @@ _PATTERNS = [
     re.compile(r"\b(?:[eE]pisode|[eE]p)\s*\.?\s*([0-9]{1,3})\b", re.IGNORECASE),
     # Standalone E02
     re.compile(r"\b[eE]([0-9]{2,3})\b"),
-    # Anime release format: Title - 02 (1080p) or [Group] Title - 02.mkv
-    re.compile(r"(?:^|\s+)-\s+([0-9]{1,3})(?:\s+|\[|\(|\.)"),
+    # Anime release format: Title - 02 (1080p) or [Group] Title - 05v2 [1080p].mkv
+    re.compile(r"(?:^|\s+)-\s+([0-9]{1,3})(?:[vV][0-9]+)?(?:\s+|\[|\(|$)"),
 ]
 
 
@@ -178,6 +178,20 @@ def load_resume_data() -> dict[str, Any]:
         return {}
 
 
+def normalize_series_title(title: str) -> str:
+    """Normalize a release title down to a show key for cross-torrent resume matching."""
+    cleaned = re.sub(r"\[[^\]]*\]|\([^)]*\)", " ", title)
+    cleaned = re.sub(
+        r"\b(?:s\d{1,2}e\d{1,3}|s\d{1,2}|\d{1,2}x\d{1,3}|episode\s*\d+|ep\.?\s*\d+|batch|complete)\b|\s+-\s+\d{1,3}(?:v\d+)?\b",
+        " ",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(r"\b(?:2160p|1080p|720p|480p|x26[45]|h\.?26[45]|hevc|web-?dl|bluray|dual|dub|sub)\b", " ", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"[^a-z0-9]+", " ", cleaned.lower()).strip()
+    return cleaned
+
+
 def save_resume_position(
     infohash: str,
     season: int,
@@ -185,6 +199,7 @@ def save_resume_position(
     file_id: int,
     timestamp: float,
     title: str = "",
+    duration: float = 0.0,
 ) -> None:
     """Save the last watched episode and playback position for a series."""
     path = get_resume_path()
@@ -198,7 +213,9 @@ def save_resume_position(
         "episode": episode,
         "file_id": file_id,
         "timestamp": timestamp,
+        "duration": duration,
         "title": title,
+        "norm_title": normalize_series_title(title) if title else "",
     }
     if len(data) > 200:
         # Trim oldest entries while preserving insertion order
@@ -215,3 +232,16 @@ def get_resume_position(infohash: str) -> dict[str, Any] | None:
     """Retrieve saved resume state for a torrent infohash."""
     data = load_resume_data()
     return data.get(infohash.lower())
+
+
+def get_resume_by_title(title: str) -> dict[str, Any] | None:
+    """Fallback lookup matching normalized show title across different weekly torrents."""
+    target = normalize_series_title(title)
+    if not target:
+        return None
+    data = load_resume_data()
+    for state in reversed(list(data.values())):
+        norm = state.get("norm_title") or normalize_series_title(str(state.get("title", "")))
+        if norm and norm == target:
+            return state
+    return None

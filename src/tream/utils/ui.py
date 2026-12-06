@@ -344,6 +344,8 @@ def _read_ui_key(resize_fd: int | None = None) -> str:
             raise KeyboardInterrupt
         if ch in ("\r", "\n"):
             return "ENTER"
+        if ch == "\x08":
+            return "BACKSPACE"
         if ch == "\x1b":
             return "ESC"
         return ch
@@ -376,6 +378,8 @@ def _read_ui_key(resize_fd: int | None = None) -> str:
             raise KeyboardInterrupt
         if raw == b"\x04":
             raise EOFError
+        if raw in (b"\x7f", b"\x08"):
+            return "BACKSPACE"
         if raw in (b"\r", b"\n"):
             return "ENTER"
         if raw == b"\x1b":
@@ -419,16 +423,36 @@ def _interactive_menu(
 
     cursor = selectable[0]
     checked: set[int] = {i for i in selectable if getattr(items[i], "checked", False)}
+    filter_mode = False
+    filter_text = ""
     out = sys.stderr
     color = _supports_color(out)
 
+    def _visible_state() -> tuple[list[int], list[int]]:
+        if not filter_text:
+            return list(range(len(items))), list(selectable)
+        needle = filter_text.lower()
+        vis_sel = [i for i in selectable if needle in items[i].title.lower()]
+        return vis_sel, vis_sel
+
+    def _sync_cursor(vis_sel: list[int]) -> None:
+        nonlocal cursor
+        if vis_sel and cursor not in vis_sel:
+            cursor = vis_sel[0]
+
     def _move(delta: int, wrap: bool = True) -> None:
         nonlocal cursor
-        pos = selectable.index(cursor)
+        _, vis_sel = _visible_state()
+        if not vis_sel:
+            return
+        if cursor not in vis_sel:
+            cursor = vis_sel[0]
+            return
+        pos = vis_sel.index(cursor)
         if wrap:
-            cursor = selectable[(pos + delta) % len(selectable)]
+            cursor = vis_sel[(pos + delta) % len(vis_sel)]
         else:
-            cursor = selectable[max(0, min(len(selectable) - 1, pos + delta))]
+            cursor = vis_sel[max(0, min(len(vis_sel) - 1, pos + delta))]
 
     prev_plain_lengths: list[int] = []
 
@@ -440,13 +464,15 @@ def _interactive_menu(
 
     def _render() -> None:
         nonlocal prev_plain_lengths
+        vis_indices, vis_sel = _visible_state()
+        _sync_cursor(vis_sel)
         term_size = shutil.get_terminal_size((100, 24))
         _erase_previous(term_size.columns)
 
         max_cols = max(24, term_size.columns - 2)
 
         detail_lines: list[str] = []
-        if detail_getter is not None:
+        if detail_getter is not None and vis_sel and cursor in vis_sel:
             detail_raw = detail_getter(items[cursor].value)
             if detail_raw:
                 for line in detail_raw.splitlines():
@@ -458,15 +484,26 @@ def _interactive_menu(
         max_rows = max(5, term_size.lines - reserved)
 
         start = 0
-        if len(items) > max_rows:
+        if len(vis_indices) > max_rows and vis_sel:
+            cur_pos = vis_indices.index(cursor) if cursor in vis_indices else 0
             half = max_rows // 2
-            start = max(0, min(cursor - half, len(items) - max_rows))
-        window = items[start : start + max_rows]
+            start = max(0, min(cur_pos - half, len(vis_indices) - max_rows))
+        window = vis_indices[start : start + max_rows]
 
         lines: list[str] = []
         plain_lengths: list[int] = []
 
-        hint = " (↑/↓ move, space toggle, a all, enter confirm)" if multi else ""
+        if multi:
+            hint = " (↑/↓ move, space toggle, a all, enter confirm)"
+        elif filter_mode:
+            hint = f" /{filter_text}_ (enter pick, esc clear)"
+        elif filter_text:
+            hint = f" [/{filter_text}] (esc clear)"
+        elif len(selectable) > 4:
+            hint = " (/ filter, 1-9 pick)"
+        else:
+            hint = ""
+
         header_text = _clip_line(f"{prompt}{hint}", max_cols - 2)
         if color:
             lines.append(f"\x1b[1;32m?\x1b[0m \x1b[1m{header_text}\x1b[0m")
@@ -474,8 +511,13 @@ def _interactive_menu(
             lines.append(f"? {header_text}")
         plain_lengths.append(len(f"? {header_text}"))
 
-        for offset, item in enumerate(window):
-            idx = start + offset
+        if not window:
+            empty_msg = _clip_line(f"(no matches for '{filter_text}')", max_cols - 2)
+            lines.append(f"\x1b[2m  {empty_msg}\x1b[0m" if color else f"  {empty_msg}")
+            plain_lengths.append(len(f"  {empty_msg}"))
+
+        for idx in window:
+            item = items[idx]
             if isinstance(item, Separator) or item.disabled:
                 label = _clip_line(item.title, max_cols - 2)
                 lines.append(f"\x1b[2m  {label}\x1b[0m" if color else f"  {label}")
@@ -541,6 +583,45 @@ def _interactive_menu(
             key = _read_ui_key(resize_fd=resize_r)
             if key == "RESIZE":
                 continue
+            _, vis_sel = _visible_state()
+            if filter_mode:
+                if key == "UP":
+                    _move(-1)
+                elif key == "DOWN":
+                    _move(1)
+                elif key == "PGUP":
+                    _move(-10, wrap=False)
+                elif key == "PGDN":
+                    _move(10, wrap=False)
+                elif key == "BACKSPACE":
+                    filter_text = filter_text[:-1]
+                    _, vis_sel = _visible_state()
+                    _sync_cursor(vis_sel)
+                elif key == "ESC":
+                    filter_text = ""
+                    filter_mode = False
+                    _, vis_sel = _visible_state()
+                    _sync_cursor(vis_sel)
+                elif key == "ENTER":
+                    if vis_sel and cursor in vis_sel:
+                        return items[cursor].value
+                    filter_text = ""
+                    filter_mode = False
+                    _, vis_sel = _visible_state()
+                    _sync_cursor(vis_sel)
+                elif len(key) == 1 and key.isprintable():
+                    filter_text += key
+                    _, vis_sel = _visible_state()
+                    _sync_cursor(vis_sel)
+                continue
+
+            if not multi and key == "/":
+                filter_mode = True
+                continue
+            if not multi and key in ("1", "2", "3", "4", "5", "6", "7", "8", "9"):
+                pick_pos = int(key) - 1
+                if 0 <= pick_pos < len(vis_sel):
+                    return items[vis_sel[pick_pos]].value
             if key in ("UP", "k"):
                 _move(-1)
             elif key in ("DOWN", "j"):
@@ -549,10 +630,10 @@ def _interactive_menu(
                 _move(-10, wrap=False)
             elif key == "PGDN":
                 _move(10, wrap=False)
-            elif key == "HOME":
-                cursor = selectable[0]
-            elif key == "END":
-                cursor = selectable[-1]
+            elif key == "HOME" and vis_sel:
+                cursor = vis_sel[0]
+            elif key == "END" and vis_sel:
+                cursor = vis_sel[-1]
             elif multi and key == " ":
                 if cursor in checked:
                     checked.remove(cursor)
@@ -566,8 +647,16 @@ def _interactive_menu(
             elif key == "ENTER":
                 if multi:
                     return [items[i].value for i in selectable if i in checked]
-                return items[cursor].value
-            elif key in ("ESC", "q"):
+                if vis_sel and cursor in vis_sel:
+                    return items[cursor].value
+            elif key == "ESC":
+                if filter_text:
+                    filter_text = ""
+                    _, vis_sel = _visible_state()
+                    _sync_cursor(vis_sel)
+                else:
+                    return None
+            elif key == "q":
                 return None
     finally:
         if can_winch and old_winch is not None:

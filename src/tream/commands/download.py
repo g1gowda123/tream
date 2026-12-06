@@ -5,12 +5,18 @@ import sys
 from typing import Any
 import httpx
 from tream.core.config import load_config
-from tream.core.search import search_all
+from tream.core.search import get_last_failed_providers, search_all
 from tream.core.series import VIDEO_EXTENSIONS
-from tream.core.torrserver import TorrServerClient, find_torrserver_binary, spawn_torrserver, stop_torrserver
+from tream.core.torrserver import (
+    TorrServerClient,
+    find_torrserver_binary,
+    install_torrserver,
+    spawn_torrserver,
+    stop_torrserver,
+)
 from tream.utils.cache import format_bytes, parse_buffer_size
 from tream.utils.logging import get_console, spinner, status
-from tream.utils.picker import interactive_pick_result, pick_by_index
+from tream.utils.picker import filter_results_by_flags, interactive_pick_result, pick_by_index
 
 _CHUNK_SIZE = 65536
 
@@ -218,6 +224,8 @@ def run_download(
     pick_index: int | None = None,
     providers: list[str] | None = None,
     min_seeders: int | None = None,
+    quality: str | None = None,
+    audio: str | None = None,
 ) -> int:
     """Search, pick, and download torrent files to the specified folder with progress."""
     cfg = load_config()
@@ -225,14 +233,19 @@ def run_download(
     target_path = target_path.expanduser().resolve()
     target_path.mkdir(parents=True, exist_ok=True)
 
-    status("searching indexes...")
-    results = asyncio.run(
-        search_all(query, cfg, providers_override=providers, min_seeders=min_seeders)
-    )
+    with spinner("searching indexes..."):
+        results = asyncio.run(
+            search_all(query, cfg, providers_override=providers, min_seeders=min_seeders)
+        )
+    failed = get_last_failed_providers()
+    if failed:
+        status(f"note: {', '.join(failed)} failed or timed out")
 
     if not results:
         status("no results found")
         return 1
+
+    results = filter_results_by_flags(results, quality=quality, audio=audio)
 
     if pick_index is not None:
         try:
@@ -255,6 +268,16 @@ def run_download(
 
     port = cfg.get("general", {}).get("torrserver_port", 8090)
     torrserver_bin = find_torrserver_binary(cfg.get("general", {}).get("torrserver_binary", "torrserver"))
+    if not torrserver_bin and sys.stdin.isatty():
+        from tream.utils.ui import confirm_prompt
+
+        if confirm_prompt("TorrServer binary not found. Download it automatically now?", default=True):
+            with spinner("downloading torrserver..."):
+                try:
+                    torrserver_bin = install_torrserver()
+                except Exception as err:
+                    status(f"failed to download torrserver: {err}")
+                    return 1
 
     with spinner("starting torrserver..."):
         try:

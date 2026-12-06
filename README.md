@@ -119,11 +119,15 @@ tream --json "blade runner" | jq '.[0].magnet'
 | Flag | Description |
 | --- | --- |
 | `-s`, `--series` | Group seasons/episodes and build an auto-advance playlist |
+| `--anime` | Anime preset (implies `-s` and defaults provider to `nyaa`) |
+| `-q`, `--quality VAL` | Prefer quality (e.g. `1080p`, `720p`, `4k`, `best`) |
+| `--sub` / `--dub` | Prefer `SUB`/`DUAL` or `DUB`/`DUAL` releases |
 | `-d`, `--download` | Download files instead of streaming |
 | `-o`, `--output DIR` | Download destination directory (with `-d`) |
 | `-a`, `--all-files` | Download all files without prompting (with `-d`) |
 | `--overwrite` | Re-download existing files (with `-d`) |
-| `-h`, `--history` | Open watch history (`--clear` to wipe, `--json` to export) |
+| `-H`, `--history` | Open watch history (`--clear` to wipe, `--json` to export) |
+| `-c`, `--continue` | Resume the most recently watched item directly |
 | `-l`, `--list` | Print ranked search results table |
 | `--pick N` | Select the Nth ranked result (1-based) |
 | `--once` | Exit after playback instead of showing the follow-up menu |
@@ -134,9 +138,11 @@ tream --json "blade runner" | jq '.[0].magnet'
 | `-b`, `--buffer SIZE` | Memory buffer size (e.g. `256M`, `512M`, `1G`) |
 | `-p`, `--player NAME` | Override player (`mpv` or `vlc`) |
 | `--json` | JSON output for search or history |
+| `--setup` | Automatically download the TorrServer binary for your OS/arch |
 | `--doctor` | Run environment checks (`--network` also probes providers) |
 | `-U`, `--update` | Update `tream` |
 | `-v`, `--verbose` | Write debug logs to the cache directory |
+| `-h`, `--help` | Show help message and exit |
 | `-V`, `--version` | Show version |
 
 ---

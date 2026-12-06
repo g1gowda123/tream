@@ -131,6 +131,44 @@ def print_results_table(query: str, results: list[SearchResult]) -> None:
     console.print("[dim]Pick one with: tream --pick N \"query\" (or add -d to download)[/dim]")
 
 
+def filter_results_by_flags(
+    results: list[SearchResult],
+    quality: str | None = None,
+    audio: str | None = None,
+) -> list[SearchResult]:
+    """Optionally narrow search results from CLI quality/audio flags, falling back gracefully."""
+    filtered = list(results)
+
+    if quality:
+        q_raw = quality.strip().upper()
+        if q_raw == "BEST":
+            best_rank = max((quality_rank(r.quality) for r in filtered), default=0)
+            if best_rank > 0:
+                filtered = [r for r in filtered if quality_rank(r.quality) == best_rank]
+        else:
+            norm = "2160P" if q_raw in ("4K", "UHD") else (q_raw if q_raw.endswith("P") else f"{q_raw}P")
+            matched = [r for r in filtered if r.quality.upper() == norm or quality_rank(r.quality) == quality_rank(norm)]
+            if matched:
+                filtered = matched
+            else:
+                status(f"no {norm} results found; showing all qualities")
+
+    if audio:
+        a_raw = audio.strip().upper()
+        if a_raw == "SUB":
+            matched = [r for r in filtered if r.audio_sub in ("SUB", "DUAL")]
+        elif a_raw == "DUB":
+            matched = [r for r in filtered if r.audio_sub in ("DUB", "DUAL")]
+        else:
+            matched = [r for r in filtered if r.audio_sub == a_raw]
+        if matched:
+            filtered = matched
+        else:
+            status(f"no {a_raw}-tagged results found; showing all releases")
+
+    return filtered
+
+
 def pick_by_index(results: list[SearchResult], index: int) -> SearchResult:
     """Return the Nth result (1-based). Raises IndexError when out of range."""
     if index < 1 or index > len(results):

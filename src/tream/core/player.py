@@ -111,6 +111,16 @@ class MPVIPCClient:
         except (TypeError, ValueError):
             return None
 
+    def get_duration(self) -> float | None:
+        """Query MPV for media duration in seconds."""
+        value = self._get_property("duration")
+        if value is None:
+            return None
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return None
+
     def get_playlist_pos(self) -> int | None:
         """Query MPV for the index of the playlist entry being played."""
         value = self._get_property("playlist-pos")
@@ -260,11 +270,20 @@ class _TerminalKeyListener(threading.Thread):
     def _run_windows(self) -> None:
         import msvcrt
 
+        arrow_map = {
+            "H": "\x1b[A",
+            "P": "\x1b[B",
+            "M": "\x1b[C",
+            "K": "\x1b[D",
+        }
         while not self.stop_event.is_set():
             if msvcrt.kbhit():
                 key = msvcrt.getwch()
                 if key in ("\x00", "\xe0"):  # special-key prefix
-                    msvcrt.getwch()
+                    ext = msvcrt.getwch()
+                    mapped = arrow_map.get(ext)
+                    if mapped:
+                        self._handle(mapped)
                     continue
                 self._handle(key)
             else:
@@ -288,6 +307,7 @@ class PlayerRunner:
         resume_seconds: float = 0.0,
         subtitle_file: Path | None = None,
         verbose: bool = False,
+        playlist_start: int = 0,
     ) -> None:
         self.player_binary = player_binary
         self.buffer_bytes = buffer_bytes
@@ -295,19 +315,25 @@ class PlayerRunner:
         self.resume_seconds = max(0.0, resume_seconds)
         self.subtitle_file = subtitle_file
         self.verbose = verbose
+        self.playlist_start = max(0, playlist_start)
         self.last_position = self.resume_seconds
+        self.last_duration = 0.0
         self.last_playlist_pos: int | None = None
         self.logger = get_logger()
 
     @staticmethod
-    def _unwrap_playlist_url(stream_url: str, is_playlist: bool) -> str:
+    def _unwrap_playlist_url(stream_url: str, is_playlist: bool, start_index: int = 0) -> str:
         if not is_playlist:
             return stream_url
         try:
-            for line in Path(stream_url).read_text(encoding="utf-8").splitlines():
-                line = line.strip()
-                if line and not line.startswith("#"):
-                    return line
+            urls = [
+                line.strip()
+                for line in Path(stream_url).read_text(encoding="utf-8").splitlines()
+                if line.strip() and not line.strip().startswith("#")
+            ]
+            if urls:
+                idx = max(0, min(start_index, len(urls) - 1))
+                return urls[idx]
         except OSError:
             pass
         return stream_url
@@ -315,7 +341,7 @@ class PlayerRunner:
     def play(self, stream_url: str, is_playlist: bool = False) -> float:
         """Launch media player and block until playback ends, returning final position."""
         if self.player_binary.startswith("android:"):
-            target = self._unwrap_playlist_url(stream_url, is_playlist)
+            target = self._unwrap_playlist_url(stream_url, is_playlist, self.playlist_start)
             return self._play_android_intent(target, preferred=self.player_binary.split(":", 1)[1])
 
         player_name = Path(self.player_binary).stem.lower()
@@ -325,7 +351,11 @@ class PlayerRunner:
         elif "vlc" in player_name:
             return self._play_vlc(stream_url, is_playlist)
         else:
-            target = self._unwrap_playlist_url(stream_url, is_playlist) if player_name == "termux-open-url" else stream_url
+            target = (
+                self._unwrap_playlist_url(stream_url, is_playlist, self.playlist_start)
+                if player_name == "termux-open-url"
+                else stream_url
+            )
             cmd = [self.player_binary, target]
             proc = subprocess.Popen(cmd)
             proc.wait()
@@ -406,6 +436,8 @@ class PlayerRunner:
             cmd.append(f"--sub-file={self.subtitle_file}")
 
         if is_playlist:
+            if self.playlist_start > 0:
+                cmd.append(f"--playlist-start={self.playlist_start}")
             cmd.append(f"--playlist={stream_url}")
         else:
             cmd.append(stream_url)
@@ -415,9 +447,9 @@ class PlayerRunner:
         # Show clean status to the user
         console = get_console()
         console.print(f"[bold green]Playing:[/bold green] {self.title or 'Stream'}")
-        if self.verbose:
+        if sys.stdin.isatty():
             console.print(
-                "[dim]Keys: n=next episode | p=previous | q=quit | space=pause | arrows=seek[/dim]"
+                "[dim]Keys: n=next | p=prev | q=quit | space=pause | arrows=seek[/dim]"
             )
 
         creation_kwargs: dict[str, Any] = {}
@@ -437,6 +469,10 @@ class PlayerRunner:
                 pos = ipc_client.get_time_pos()
                 if pos is not None and pos > 0:
                     self.last_position = pos
+                if self.last_duration <= 0:
+                    dur = ipc_client.get_duration()
+                    if dur is not None and dur > 0:
+                        self.last_duration = dur
                 if stop_polling.wait(1.5):
                     break
 

@@ -16,6 +16,8 @@ from tream.core.series import group_and_sort_episodes, parse_episode
         ("Attack on Titan E15.mkv", 1, 15),
         ("[SubsPlease] Jujutsu Kaisen - 01 (1080p) [9A1B2C3D].mkv", 1, 1),
         ("[Erai-raws] Chainsaw Man - 12 [1080p][Multiple Subtitle].mkv", 1, 12),
+        ("[SubsPlease] Show - 05v2 [1080p].mkv", 1, 5),
+        ("Show - 12v2.mkv", 1, 12),
     ],
 )
 def test_parse_episode_patterns(filename: str, expected_season: int, expected_episode: int):

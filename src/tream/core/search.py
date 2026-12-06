@@ -17,6 +17,12 @@ _PROVIDER_SPECS: dict[str, tuple[str, str]] = {
 }
 
 PROVIDER_NAMES: list[str] = sorted(_PROVIDER_SPECS.keys())
+_LAST_FAILED_PROVIDERS: list[str] = []
+
+
+def get_last_failed_providers() -> list[str]:
+    """Return provider names that failed or timed out in the most recent search_all call."""
+    return list(_LAST_FAILED_PROVIDERS)
 
 _SEASON_RE = re.compile(
     r"(?:\bseason\s*([0-9]{1,2})\b|\bs([0-9]{1,2})(?:e[0-9]{1,3}\b|\b)|\b([0-9]{1,2})(?:nd|rd|th|st)\s*season\b)",
@@ -116,6 +122,7 @@ async def search_all(
     cfg = config or load_config()
     providers = get_enabled_providers(cfg, providers_override=providers_override)
     logger = get_logger()
+    _LAST_FAILED_PROVIDERS.clear()
 
     if not providers:
         logger.warning("No search providers enabled")
@@ -129,6 +136,7 @@ async def search_all(
     all_items: list[SearchResult] = []
     for prov, result in zip(providers, raw_results):
         if isinstance(result, Exception):
+            _LAST_FAILED_PROVIDERS.append(prov.name)
             logger.warning("Provider %s search failed: %s", prov.name, result)
             continue
         all_items.extend(result)
@@ -166,14 +174,16 @@ async def search_all(
     # 3. Relevance and season mismatch checks
     use_fuzzy = cfg.get("search", {}).get("fuzzy", True)
 
-    def sort_key(r: SearchResult) -> tuple[int, int, float]:
+    def sort_key(r: SearchResult) -> tuple[int, int, int, float]:
         mismatched_season = 1 if _check_season_mismatch(query, r.title) else 0
         f_score = fuzzy_score(query, r.title) if use_fuzzy else 50.0
+        relevant_bucket = 1 if (not use_fuzzy or f_score >= 45.0) else 0
         # Priority:
         # Tier 0: Matching season/movie (mismatched == 0)
-        # Tier 1: Highest seeders
-        # Tier 2: Fuzzy title score
-        return (-mismatched_season, r.seeders, f_score)
+        # Tier 1: Query-relevant titles above noisy unrelated high-seeder outliers
+        # Tier 2: Highest seeders
+        # Tier 3: Fuzzy title score
+        return (-mismatched_season, relevant_bucket, r.seeders, f_score)
 
     merged.sort(key=sort_key, reverse=True)
 

@@ -349,9 +349,10 @@ def test_cli_version():
 
 
 def test_cli_help_routing():
-    root = _invoke_cli(["--help"])
-    assert root.exit_code == 0
-    assert "--download" in root.output
+    for flag in ("-h", "--help"):
+        root = _invoke_cli([flag])
+        assert root.exit_code == 0
+        assert "--download" in root.output
 
     config_help = _invoke_cli(["config", "--help"])
     assert config_help.exit_code == 0
@@ -384,7 +385,7 @@ def test_cli_history_clear(monkeypatch, tmp_path):
     history_file = tmp_path / "history.json"
     history_file.write_text("[]")
     monkeypatch.setattr(history_mod, "get_history_path", lambda: history_file)
-    result = _invoke_cli(["-h", "--clear"])
+    result = _invoke_cli(["-H", "--clear"])
     assert result.exit_code == 0
     assert not history_file.exists()
 
@@ -608,11 +609,13 @@ def test_play_series_session_next_episode(monkeypatch, tmp_path):
 
     played: list[str] = []
     builds: list[int] = []
+    starts: list[int] = []
     saved: list[dict] = []
 
     class _FakeRunner:
         def __init__(self, **kwargs):
             self.last_playlist_pos = None
+            starts.append(kwargs.get("playlist_start", 0))
 
         def play(self, stream_url, is_playlist=False):
             played.append(str(stream_url))
@@ -634,6 +637,7 @@ def test_play_series_session_next_episode(monkeypatch, tmp_path):
     monkeypatch.setattr(w, "_select_episode", lambda *a, **k: ep1)
     monkeypatch.setattr(w, "_post_play_menu", lambda *a, **k: next(menus))
     monkeypatch.setattr(w, "get_resume_position", lambda ih: None)
+    monkeypatch.setattr(w, "get_resume_by_title", lambda t: None)
     monkeypatch.setattr(w, "save_resume_position", lambda **kw: saved.append(kw))
     monkeypatch.setattr(history_mod, "add_history_entry", lambda **k: None)
 
@@ -653,8 +657,9 @@ def test_play_series_session_next_episode(monkeypatch, tmp_path):
         True,
     )
     assert action == w.ACTION_QUIT
-    assert builds == [0, 1]  # second playback starts at the next episode
-    assert [Path(p).name for p in played] == ["playlist_0.m3u", "playlist_1.m3u"]
+    assert builds == [0, 0]  # full season playlist built each time
+    assert starts == [0, 1]  # MPV starts at E01 then E02 so 'p' works
+    assert [Path(p).name for p in played] == ["playlist_0.m3u", "playlist_0.m3u"]
     assert [(s["season"], s["episode"]) for s in saved] == [(1, 1), (1, 2)]
     # Playlists must be cleaned up
     assert not list(tmp_path.glob("playlist_*.m3u"))
@@ -685,7 +690,7 @@ def test_play_series_session_tracks_auto_advanced_episode(monkeypatch, tmp_path)
         def play(self, stream_url, is_playlist=False):
             return 42.0
 
-    def fake_menu(title, final_pos, next_ep, allow_result_loop, current_ep=None):
+    def fake_menu(title, final_pos, next_ep, allow_result_loop, current_ep=None, allow_episode_pick=False):
         menu_calls.append({"current_ep": current_ep, "next_ep": next_ep, "final_pos": final_pos})
         return w.ACTION_QUIT, None
 
@@ -1313,3 +1318,93 @@ def test_picker_sort_label_and_preference_persistence(tmp_path, monkeypatch):
     picker.interactive_pick_result("show", results)
     assert r_sub_720 in seen_choices[0]
     assert r_dub_1080 not in seen_choices[0]
+
+
+def test_lazy_torrserver_startup_on_empty_or_cancel(monkeypatch):
+    from tream.commands import watch as w
+
+    started: list[bool] = []
+
+    class _TrackingRuntime(_FakeRuntime):
+        def start(self):
+            started.append(True)
+            return True
+
+    async def empty_search(query, cfg, providers_override=None, min_seeders=None):
+        return []
+
+    monkeypatch.setattr(w, "WatchRuntime", _TrackingRuntime)
+    monkeypatch.setattr(w, "load_config", _base_cfg)
+    monkeypatch.setattr(w, "search_all", empty_search)
+
+    assert w.watch_stream("nothing") == 1
+    assert started == []  # empty search never starts TorrServer
+
+    async def some_search(query, cfg, providers_override=None, min_seeders=None):
+        return [_result("item", 10)]
+
+    monkeypatch.setattr(w, "search_all", some_search)
+    monkeypatch.setattr(w, "interactive_pick_result", lambda *a, **k: None)
+    assert w.watch_stream("cancelled") == 0
+    assert started == []  # user cancelling picker never starts TorrServer
+
+
+def test_ui_live_filter_and_number_quick_pick(monkeypatch):
+    from tream.utils import ui
+
+    choices = [ui.Choice("Alpha 720p", "a"), ui.Choice("Beta 1080p", "b"), ui.Choice("Gamma 4K", "c")]
+    keys = iter(["/", "1", "0", "8", "0", "ENTER"])
+    monkeypatch.setattr(ui, "_read_ui_key", lambda resize_fd=None: next(keys))
+    assert ui.select("Pick:", choices) == "b"
+
+    keys2 = iter(["3"])
+    monkeypatch.setattr(ui, "_read_ui_key", lambda resize_fd=None: next(keys2))
+    assert ui.select("Pick:", choices) == "c"
+
+
+def test_continue_flag_and_anime_flag_and_filter_flags(monkeypatch, tmp_path):
+    from tream.commands import history as h
+    from tream.providers.base import SearchResult
+    from tream.utils.picker import filter_results_by_flags
+
+    hist_file = tmp_path / "history.json"
+    hist_file.write_text(
+        json.dumps([{"title": "Show", "magnet": "m", "infohash": HASH_A, "position": 120.0}]),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(h, "get_history_path", lambda: hist_file)
+
+    resumed: list[str] = []
+    from tream.commands import watch as w
+
+    monkeypatch.setattr(w, "resume_from_history", lambda entry, **kw: resumed.append(entry["infohash"]) or 0)
+    assert _invoke_cli(["-c"]).exit_code == 0
+    assert resumed == [HASH_A]
+
+    captured: dict = {}
+    monkeypatch.setattr(w, "watch_stream", lambda **kw: captured.update(kw) or 0)
+    assert _invoke_cli(["frieren", "--anime", "--sub", "-q", "1080p"]).exit_code == 0
+    assert captured["is_series"] is True
+    assert captured["providers"] == ["nyaa"]
+    assert captured["audio"] == "SUB"
+    assert captured["quality"] == "1080p"
+
+    r1 = SearchResult("Anime 1080p SUB", f"magnet:?xt=urn:btih:{HASH_A}", HASH_A, 1000, 50, 1, "nyaa", "1080P", "Anime")
+    r2 = SearchResult("Anime 720p DUB", f"magnet:?xt=urn:btih:{HASH_B}", HASH_B, 1000, 90, 1, "nyaa", "720P", "Anime")
+    assert filter_results_by_flags([r1, r2], quality="1080p", audio="SUB") == [r1]
+
+
+def test_torrserver_setup_asset_and_season_resume(monkeypatch, tmp_path):
+    from tream.core import series as ser
+    from tream.core import torrserver as ts
+
+    monkeypatch.setattr(ts.platform, "machine", lambda: "x86_64")
+    monkeypatch.setattr(ts, "is_termux", lambda: False)
+    monkeypatch.setattr(ts.sys, "platform", "linux")
+    assert ts.get_torrserver_asset_name() == "TorrServer-linux-amd64"
+
+    monkeypatch.setattr(ser, "get_resume_path", lambda: tmp_path / "resume.json")
+    ser.save_resume_position(HASH_A, season=1, episode=3, file_id=3, timestamp=500.0, title="Frieren S01E03 1080p", duration=1400.0)
+    by_title = ser.get_resume_by_title("[SubsPlease] Frieren - 04 (1080p)")
+    assert by_title is not None
+    assert by_title["episode"] == 3

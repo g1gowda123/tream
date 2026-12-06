@@ -1,6 +1,7 @@
 import atexit
 import os
 from pathlib import Path
+import platform
 import shutil
 import signal
 import subprocess
@@ -358,3 +359,63 @@ class TorrServerClient:
     def get_m3u_url(self, infohash: str) -> str:
         """Build M3U playlist URL for all files in the torrent."""
         return f"{self.base_url}/stream/fname?link={infohash.lower()}&m3u"
+
+
+_TORRSERVER_RELEASES_API = "https://api.github.com/repos/YouROK/TorrServer/releases/latest"
+
+
+def get_torrserver_asset_name() -> str:
+    """Resolve the official TorrServer release binary name for the current OS/arch."""
+    mach = platform.machine().lower()
+    if mach in ("x86_64", "amd64"):
+        arch = "amd64"
+    elif mach in ("aarch64", "arm64"):
+        arch = "arm64"
+    elif mach.startswith("armv7") or mach == "armhf":
+        arch = "arm7"
+    elif mach in ("i386", "i686", "x86"):
+        arch = "386"
+    else:
+        raise RuntimeError(f"Unsupported CPU architecture for automatic TorrServer install: {mach}")
+
+    if is_termux():
+        if arch in ("arm64", "arm7", "amd64", "386"):
+            return f"TorrServer-android-{arch}"
+        raise RuntimeError(f"Unsupported Termux architecture: {mach}")
+    if sys.platform == "win32":
+        return f"TorrServer-windows-{arch}.exe"
+    if sys.platform == "darwin":
+        if arch not in ("amd64", "arm64"):
+            raise RuntimeError(f"Unsupported macOS architecture: {mach}")
+        return f"TorrServer-darwin-{arch}"
+    return f"TorrServer-linux-{arch}"
+
+
+def install_torrserver() -> Path:
+    """Download the official latest TorrServer binary into tream's data/bin directory."""
+    asset_name = get_torrserver_asset_name()
+    bin_dir = get_data_dir() / "bin"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    bin_name = "torrserver.exe" if sys.platform == "win32" else "torrserver"
+    dest_path = bin_dir / bin_name
+    part_path = bin_dir / f"{bin_name}.part"
+
+    with httpx.Client(timeout=30.0, follow_redirects=True, headers={"User-Agent": "tream"}) as client:
+        rel_resp = client.get(_TORRSERVER_RELEASES_API)
+        rel_resp.raise_for_status()
+        assets = rel_resp.json().get("assets", [])
+        match = next((a for a in assets if a.get("name") == asset_name), None)
+        if not match or not match.get("browser_download_url"):
+            raise RuntimeError(f"Release asset '{asset_name}' not found in latest TorrServer release")
+
+        dl_url = match["browser_download_url"]
+        with client.stream("GET", dl_url, timeout=120.0) as dl_resp:
+            dl_resp.raise_for_status()
+            with open(part_path, "wb") as f:
+                for chunk in dl_resp.iter_bytes(chunk_size=65536):
+                    f.write(chunk)
+
+    if sys.platform != "win32":
+        os.chmod(part_path, 0o755)
+    part_path.replace(dest_path)
+    return dest_path

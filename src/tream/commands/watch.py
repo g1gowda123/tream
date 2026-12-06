@@ -8,12 +8,13 @@ from typing import Any
 import httpx
 from tream.core.config import load_config
 from tream.core.player import PlayerRunner, detect_player
-from tream.core.search import search_all
+from tream.core.search import get_last_failed_providers, search_all
 from tream.core.series import (
     EpisodeInfo,
     VIDEO_EXTENSIONS,
     build_season_playlist,
     find_episode,
+    get_resume_by_title,
     get_resume_position,
     group_and_sort_episodes,
     save_resume_position,
@@ -21,17 +22,24 @@ from tream.core.series import (
 from tream.core.torrserver import (
     TorrServerClient,
     find_torrserver_binary,
+    install_torrserver,
     spawn_torrserver,
     stop_torrserver,
 )
 from tream.utils.cache import parse_buffer_size
 from tream.utils.logging import spinner, status
 from tream.utils.magnet import parse_magnet
-from tream.utils.picker import interactive_pick_result, pick_by_index, print_results_table
+from tream.utils.picker import (
+    filter_results_by_flags,
+    interactive_pick_result,
+    pick_by_index,
+    print_results_table,
+)
 
 # Post-playback actions
 ACTION_RESUME = "resume"
 ACTION_NEXT = "next"
+ACTION_PICK_EPISODE = "pick_episode"
 ACTION_BACK = "back_results"
 ACTION_NEW_SEARCH = "new_search"
 ACTION_QUIT = "quit"
@@ -145,6 +153,15 @@ class WatchRuntime:
         self._buffer_override = buffer_override
         self._player_override = player_override
         self._client: TorrServerClient | None = None
+        self._started: bool = False
+
+    def ensure_started(self) -> bool:
+        if self._started:
+            return True
+        ok = self.start()
+        if ok:
+            self._started = True
+        return ok
 
     def start(self) -> bool:
         try:
@@ -165,6 +182,17 @@ class WatchRuntime:
         torrserver_bin = find_torrserver_binary(
             self.cfg.get("general", {}).get("torrserver_binary", "torrserver")
         )
+        if not torrserver_bin and sys.stdin.isatty():
+            from tream.utils.ui import confirm_prompt
+
+            if confirm_prompt("TorrServer binary not found. Download it automatically now?", default=True):
+                with spinner("downloading torrserver..."):
+                    try:
+                        torrserver_bin = install_torrserver()
+                    except Exception as err:
+                        self.error = f"failed to download torrserver: {err}"
+                        return False
+
         with spinner("starting torrserver..."):
             try:
                 spawn_torrserver(port=self.port, binary_path=torrserver_bin)
@@ -173,6 +201,7 @@ class WatchRuntime:
                 return False
 
         self._configure_client()
+        self._started = True
         return True
 
     def _configure_client(self) -> TorrServerClient:
@@ -197,7 +226,15 @@ class WatchRuntime:
         if self._client is not None:
             self._client.close()
             self._client = None
-        stop_torrserver()
+        if self._started:
+            stop_torrserver()
+            self._started = False
+
+
+def _report_failed_providers() -> None:
+    failed = get_last_failed_providers()
+    if failed:
+        status(f"note: {', '.join(failed)} failed or timed out")
 
 
 def watch_stream(
@@ -212,24 +249,26 @@ def watch_stream(
     providers: list[str] | None = None,
     min_seeders: int | None = None,
     once: bool = False,
+    quality: str | None = None,
+    audio: str | None = None,
 ) -> int:
     """Core flow: search, pick, stream, then offer to keep going. Returns an exit code."""
     cfg = load_config()
     runtime = WatchRuntime(cfg, buffer_override, player_override)
-    if not runtime.start():
-        status(runtime.error)
-        return 1
 
     try:
         current_query = query
         while True:
-            status("searching indexes...")
-            results = asyncio.run(
-                search_all(current_query, cfg, providers_override=providers, min_seeders=min_seeders)
-            )
+            with spinner("searching indexes..."):
+                results = asyncio.run(
+                    search_all(current_query, cfg, providers_override=providers, min_seeders=min_seeders)
+                )
+            _report_failed_providers()
             if not results:
                 status("no results found")
                 return 1
+
+            results = filter_results_by_flags(results, quality=quality, audio=audio)
 
             action = _result_pick_loop(
                 runtime,
@@ -376,6 +415,13 @@ def _play_torrent_session(
     files: list[dict[str, Any]] | None = None,
 ) -> str:
     """Load one torrent and play it, returning the post-playback action."""
+    starter = getattr(runtime, "ensure_started", runtime.start)
+    if not starter():
+        err = getattr(runtime, "error", "")
+        if err:
+            status(err)
+        return ACTION_QUIT
+
     client = runtime.client()
 
     # Drop the previously streamed torrent when switching to a different one
@@ -479,6 +525,7 @@ def _play_movie_session(
             infohash=infohash,
             position_seconds=final_pos,
             is_series=False,
+            duration_seconds=getattr(runner, "last_duration", 0.0),
         )
 
         if once or not sys.stdin.isatty():
@@ -511,7 +558,7 @@ def _play_series_session(
 ) -> str:
     from tream.commands.history import add_history_entry
 
-    resume_state = get_resume_position(infohash)
+    resume_state = get_resume_position(infohash) or get_resume_by_title(title)
 
     # Start fetching the target episode while the user is picking (or before player spawns)
     _start_prewarm(
@@ -524,12 +571,17 @@ def _play_series_session(
         forced_episode=forced_episode,
     )
 
-    selected_ep = _select_episode(seasons, forced_season, forced_episode, infohash)
+    selected_ep = _select_episode(seasons, forced_season, forced_episode, infohash, title=title)
     if selected_ep is None:
         return ACTION_DONE
 
     start_pos = resume_seconds
-    if resume_state and resume_state.get("episode") == selected_ep.episode and start_pos == 0.0:
+    if (
+        resume_state
+        and resume_state.get("season") == selected_ep.season
+        and resume_state.get("episode") == selected_ep.episode
+        and start_pos == 0.0
+    ):
         start_pos = float(resume_state.get("timestamp", 0.0))
 
     if start_pos <= 0.0 and cfg.get("playback", {}).get("prewarm", True):
@@ -538,13 +590,15 @@ def _play_series_session(
         )
         threading.Thread(target=_prewarm_stream, args=(ep_url,), daemon=True).start()
 
+    total_episodes = sum(len(v) for v in seasons.values())
+
     while True:
         episodes = seasons[selected_ep.season]
         ep_index = episodes.index(selected_ep)
 
         playlist_path = build_season_playlist(
             episodes,
-            start_index=ep_index,
+            start_index=0,
             base_stream_url_getter=lambda fid, fn: client.get_stream_url(infohash, file_id=fid, filename=fn),
         )
 
@@ -576,6 +630,7 @@ def _play_series_session(
             resume_seconds=start_pos,
             subtitle_file=sub_file,
             verbose=verbose,
+            playlist_start=ep_index,
         )
 
         try:
@@ -586,13 +641,14 @@ def _play_series_session(
             except OSError:
                 pass
 
-        # MPV may have auto-advanced through the playlist; remember the episode
-        # that actually ended so resume/history point at the right one.
-        if runner.last_playlist_pos is not None and runner.last_playlist_pos > 0:
-            ended_index = min(ep_index + runner.last_playlist_pos, len(episodes) - 1)
+        # MPV may have auto-advanced/stepped through the season playlist; remember the
+        # episode that actually ended so resume/history point at the right one.
+        if runner.last_playlist_pos is not None:
+            ended_index = max(0, min(runner.last_playlist_pos, len(episodes) - 1))
             selected_ep = episodes[ended_index]
             ep_index = ended_index
 
+        dur = getattr(runner, "last_duration", 0.0)
         save_resume_position(
             infohash=infohash,
             season=selected_ep.season,
@@ -600,6 +656,7 @@ def _play_series_session(
             file_id=selected_ep.file_id,
             timestamp=final_pos,
             title=title,
+            duration=dur,
         )
 
         add_history_entry(
@@ -610,6 +667,7 @@ def _play_series_session(
             is_series=True,
             season=selected_ep.season,
             episode=selected_ep.episode,
+            duration_seconds=dur,
         )
 
         if once or not sys.stdin.isatty():
@@ -622,6 +680,7 @@ def _play_series_session(
             next_ep=next_ep,
             allow_result_loop=allow_result_loop,
             current_ep=selected_ep,
+            allow_episode_pick=total_episodes > 1,
         )
 
         if action == ACTION_RESUME:
@@ -631,6 +690,20 @@ def _play_series_session(
             selected_ep = target_ep
             start_pos = 0.0
             continue
+        if action == ACTION_PICK_EPISODE:
+            resume_state = get_resume_position(infohash) or get_resume_by_title(title)
+            new_ep = _select_episode(seasons, None, None, infohash, title=title)
+            if new_ep is None:
+                return ACTION_DONE
+            selected_ep = new_ep
+            start_pos = 0.0
+            if (
+                resume_state
+                and resume_state.get("season") == selected_ep.season
+                and resume_state.get("episode") == selected_ep.episode
+            ):
+                start_pos = float(resume_state.get("timestamp", 0.0))
+            continue
         return action
 
 
@@ -639,10 +712,11 @@ def _select_episode(
     forced_season: int | None,
     forced_episode: int | None,
     infohash: str,
+    title: str = "",
 ) -> EpisodeInfo | None:
     """Resolve the episode to play, prompting only when necessary."""
     season_keys = sorted(seasons.keys())
-    resume_state = get_resume_position(infohash)
+    resume_state = get_resume_position(infohash) or (get_resume_by_title(title) if title else None)
 
     if forced_episode is not None and forced_season is None:
         matched = find_episode(seasons, None, forced_episode)
@@ -759,6 +833,7 @@ def _post_play_menu(
     next_ep: EpisodeInfo | None,
     allow_result_loop: bool,
     current_ep: EpisodeInfo | None = None,
+    allow_episode_pick: bool = False,
 ) -> tuple[str, EpisodeInfo | None]:
     """Ask what to do after playback ends. Returns (action, target_episode)."""
     from tream.utils.ui import Choice, select
@@ -774,6 +849,8 @@ def _post_play_menu(
         choices.append(
             Choice(title=f"Next episode: {next_ep.display_name}", value=(ACTION_NEXT, next_ep))
         )
+    if allow_episode_pick:
+        choices.append(Choice(title="Pick another episode", value=(ACTION_PICK_EPISODE, None)))
     if allow_result_loop:
         choices.append(Choice(title="Pick another result", value=(ACTION_BACK, None)))
     choices.append(Choice(title="New search", value=(ACTION_NEW_SEARCH, None)))
@@ -901,15 +978,40 @@ def resume_from_history(
     infohash = entry.get("infohash", "")
     title = entry.get("title", "Unknown")
     pos = float(entry.get("position", 0.0))
+    duration = float(entry.get("duration", 0.0))
     is_series = bool(entry.get("is_series", False))
-    season = entry.get("season", 1)
-    episode = entry.get("episode", 1)
+    season: int | None = entry.get("season", 1)
+    episode: int | None = entry.get("episode", 1)
+
+    if is_series and duration > 0 and pos >= duration * 0.9 and sys.stdin.isatty():
+        from tream.utils.ui import Choice, select
+
+        ep_tag = f"S{int(season or 1):02d}E{int(episode or 1):02d}"
+        choices = [
+            Choice(title=f"Play next episode (S{int(season or 1):02d}E{int(episode or 1) + 1:02d})", value="next"),
+            Choice(title="Pick another episode", value="pick"),
+            Choice(title=f"Replay {ep_tag} from start", value="replay"),
+            Choice(title=f"Resume {ep_tag} from {_format_seconds(pos)}", value="resume"),
+            Choice(title="[Cancel]", value=None),
+        ]
+        try:
+            choice = select(f"{title} ({ep_tag} nearly finished):", choices=choices)
+        except (KeyboardInterrupt, EOFError):
+            return 0
+        if choice is None:
+            return 0
+        if choice == "next":
+            episode = int(episode or 1) + 1
+            pos = 0.0
+        elif choice == "pick":
+            season = None
+            episode = None
+            pos = 0.0
+        elif choice == "replay":
+            pos = 0.0
 
     cfg = load_config()
     runtime = WatchRuntime(cfg, buffer_override, player_override)
-    if not runtime.start():
-        status(runtime.error)
-        return 1
 
     try:
         return_value = _play_torrent_session(
@@ -946,12 +1048,17 @@ def list_results(
     query: str,
     providers: list[str] | None = None,
     min_seeders: int | None = None,
+    quality: str | None = None,
+    audio: str | None = None,
 ) -> int:
     """Print ranked search results as a table without any prompts."""
     cfg = load_config()
-    status("searching indexes...")
-    results = asyncio.run(
-        search_all(query, cfg, providers_override=providers, min_seeders=min_seeders)
-    )
+    with spinner("searching indexes..."):
+        results = asyncio.run(
+            search_all(query, cfg, providers_override=providers, min_seeders=min_seeders)
+        )
+    _report_failed_providers()
+    if results:
+        results = filter_results_by_flags(results, quality=quality, audio=audio)
     print_results_table(query, results)
     return 0 if results else 1

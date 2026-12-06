@@ -41,6 +41,7 @@ def add_history_entry(
     is_series: bool = False,
     season: int = 1,
     episode: int = 1,
+    duration_seconds: float = 0.0,
 ) -> None:
     """Record or update stream entry in history, capped at 200 items."""
     path = get_history_path()
@@ -53,7 +54,7 @@ def add_history_entry(
     # Remove existing entry for the same hash if present
     history = [item for item in history if item.get("infohash", "").lower() != clean_hash]
 
-    new_entry = {
+    new_entry: dict[str, Any] = {
         "title": title,
         "magnet": magnet,
         "infohash": clean_hash,
@@ -63,6 +64,8 @@ def add_history_entry(
         "episode": episode,
         "timestamp": now_str,
     }
+    if duration_seconds > 0:
+        new_entry["duration"] = duration_seconds
 
     history.insert(0, new_entry)
     history = history[:MAX_HISTORY_ENTRIES]
@@ -163,6 +166,29 @@ def run_history(
 
     return resume_from_history(
         selected,
+        buffer_override=buffer_override,
+        player_override=player_override,
+        verbose=verbose,
+        once=once,
+    )
+
+
+def run_continue(
+    buffer_override: str | None = None,
+    player_override: str | None = None,
+    verbose: bool = False,
+    once: bool = False,
+) -> int:
+    """Resume the most recently watched entry directly."""
+    history = load_history()
+    if not history:
+        status("no watch history found")
+        return 1
+
+    from tream.commands.watch import resume_from_history
+
+    return resume_from_history(
+        history[0],
         buffer_override=buffer_override,
         player_override=player_override,
         verbose=verbose,
