@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.0.12
+- Renamed the `stable` sort label to `Most stable`.
+
 ## 1.0.11
 - Enabled subtitles (`subtitles.enabled = true`) by default in config, runtime checks, and `tream --doctor`.
 

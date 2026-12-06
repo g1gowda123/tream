@@ -7,7 +7,7 @@ Stream and download torrents straight from your terminal.
 ## Features
 
 - **Concurrent search** across YTS, Apibay, Nyaa, Knaben, 1337x, and Torznab (Jackett / Prowlarr)
-- **Interactive picker** with pagination, resolution filter, and sorting (seeders, throughput/stability, size, quality, title)
+- **Interactive picker** with pagination, resolution filter, and sorting (seeders, stability, size, quality, title)
 - **Series & anime mode (`-s`)** with season/episode grouping, MPV playlists, auto-advance, and per-torrent resume
 - **Terminal playback controls** (`n`/`p`/`q`/`Space`/arrows forwarded to MPV over IPC)
 - **Follow-up session menu** (resume, next episode, pick another result, new search) without restarting TorrServer
@@ -199,7 +199,7 @@ Environment overrides: `TREAM_BUFFER`, `TREAM_PLAYER`, `TREAM_PORT`, `TREAM_TORR
 
 - **Missing binary or player**: run `tream --doctor` to see what's missing and where `tream` looked.
 - **Port 8090 in use**: `tream config set general.torrserver_port 8095` (or `export TREAM_PORT=8095`).
-- **Metadata timeout / slow stream**: pick a well-seeded release (`--min-seeders 10`) or sort by **Best throughput / most stable** in the picker.
+- **Metadata timeout / slow stream**: pick a well-seeded release (`--min-seeders 10`) or sort by **Most stable** in the picker.
 
 ---
 

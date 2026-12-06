@@ -1249,3 +1249,67 @@ def test_subtitles_enabled_by_default(monkeypatch):
     status, msg, _ = doc._check_subtitles({})
     assert status == "ok"
     assert "subtitles enabled" in msg
+
+
+def test_picker_sort_label_and_preference_persistence(tmp_path, monkeypatch):
+    import sys as _sys
+    from tream.core import config as cfg_mod
+    from tream.providers.base import SearchResult
+    from tream.utils import picker, ui
+
+    assert picker.SORT_MODES["stable"] == "Most stable"
+
+    class _TTY:
+        def isatty(self):
+            return True
+
+    monkeypatch.setattr(_sys, "stdin", _TTY())
+    monkeypatch.setattr(cfg_mod, "get_config_path", lambda: tmp_path / "config.toml")
+
+    r_sub_720 = SearchResult(
+        title="Show S01 720p SUB",
+        magnet=f"magnet:?xt=urn:btih:{HASH_A}",
+        infohash=HASH_A,
+        size=1 * 1024**3,
+        seeders=50,
+        leechers=2,
+        provider="nyaa",
+        quality="720P",
+        category="Anime",
+    )
+    r_dub_1080 = SearchResult(
+        title="Show S01 1080p DUB",
+        magnet=f"magnet:?xt=urn:btih:{HASH_B}",
+        infohash=HASH_B,
+        size=2 * 1024**3,
+        seeders=100,
+        leechers=5,
+        provider="apibay",
+        quality="1080P",
+        category="Anime",
+    )
+    results = [r_sub_720, r_dub_1080]
+
+    # Run 1: user changes sort -> stable, sub/dub -> SUB, resolution -> 720P, then cancels
+    actions = iter(["__SORT__", "stable", "__FILTER_AUDIO__", "SUB", "__FILTER_QUALITY__", "720P", None])
+    monkeypatch.setattr(ui, "select", lambda prompt, choices, **kw: next(actions))
+
+    assert picker.interactive_pick_result("show", results) is None
+
+    # Saved to config.toml without leaving garbage
+    saved = cfg_mod.load_config()["search"]
+    assert saved["sort"] == "stable"
+    assert saved["audio_filter"] == "SUB"
+    assert saved["resolution_filter"] == "720P"
+
+    # Run 2: new picker starts with saved preferences already applied
+    seen_choices: list[list[object]] = []
+
+    def inspect_select(prompt, choices, **kw):
+        seen_choices.append([c.value for c in choices])
+        return None
+
+    monkeypatch.setattr(ui, "select", inspect_select)
+    picker.interactive_pick_result("show", results)
+    assert r_sub_720 in seen_choices[0]
+    assert r_dub_1080 not in seen_choices[0]

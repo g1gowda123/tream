@@ -121,3 +121,14 @@ def save_config(data: dict[str, Any]) -> None:
     config_path.parent.mkdir(parents=True, exist_ok=True)
     content = tomli_w.dumps(data)
     config_path.write_text(content, encoding="utf-8")
+
+
+def update_config_value(section: str, key: str, value: Any) -> None:
+    """Persist a single setting in config.toml without baking in env overrides."""
+    config_path = get_config_path()
+    if config_path.exists():
+        data = tomllib.loads(config_path.read_text(encoding="utf-8"))
+    else:
+        data = tomllib.loads(get_default_config_content())
+    data.setdefault(section, {})[key] = value
+    save_config(data)

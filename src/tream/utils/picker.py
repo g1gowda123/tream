@@ -7,7 +7,7 @@ from tream.utils.logging import get_console, status
 
 SORT_MODES: dict[str, str] = {
     "seeders": "Most seeders",
-    "stable": "Best throughput / most stable",
+    "stable": "Most stable",
     "size": "Largest size",
     "size_asc": "Smallest size",
     "quality": "Best resolution",
@@ -138,11 +138,31 @@ def pick_by_index(results: list[SearchResult], index: int) -> SearchResult:
     return results[index - 1]
 
 
+def _load_picker_prefs() -> dict[str, Any]:
+    """Read saved picker preferences from config without failing the UI."""
+    try:
+        from tream.core.config import load_config
+
+        return dict(load_config().get("search", {}))
+    except Exception:
+        return {}
+
+
+def _save_picker_pref(key: str, value: str) -> None:
+    """Persist a picker preference quietly without failing the UI."""
+    try:
+        from tream.core.config import update_config_value
+
+        update_config_value("search", key, value)
+    except Exception:
+        pass
+
+
 def interactive_pick_result(
     query: str,
     results: list[SearchResult],
     page_size: int = 10,
-    initial_sort: str = "seeders",
+    initial_sort: str | None = None,
 ) -> SearchResult | None:
     """Present an ani-cli style paginated interactive picker with resolution filtering and sorting."""
     if not results:
@@ -157,15 +177,26 @@ def interactive_pick_result(
 
     from tream.utils.ui import Choice, select
 
+    prefs = _load_picker_prefs()
     found_qualities = sorted(
         {r.quality.upper() for r in results if r.quality and r.quality.upper() != "UNKNOWN"},
         key=quality_rank,
         reverse=True,
     )
     found_audio = [tag for tag in ("DUAL", "DUB", "SUB", "RAW") if any(r.audio_sub == tag for r in results)]
-    quality_filter: str | None = None
-    audio_filter: str | None = None
-    sort_mode = initial_sort if initial_sort in SORT_MODES else "seeders"
+
+    saved_q = str(prefs.get("resolution_filter") or "").upper()
+    quality_filter: str | None = (
+        saved_q if saved_q and saved_q != "ALL" and any(r.quality.upper() == saved_q for r in results) else None
+    )
+
+    saved_a = str(prefs.get("audio_filter") or "").upper()
+    audio_filter: str | None = (
+        saved_a if saved_a and saved_a != "ALL" and any(r.audio_sub == saved_a for r in results) else None
+    )
+
+    preferred_sort = initial_sort if initial_sort in SORT_MODES else str(prefs.get("sort") or "")
+    sort_mode = preferred_sort if preferred_sort in SORT_MODES else "seeders"
     page_idx = 0
     console = get_console()
 
@@ -284,6 +315,7 @@ def interactive_pick_result(
 
             if new_q and new_q != "__BACK__":
                 quality_filter = new_q
+                _save_picker_pref("resolution_filter", new_q)
                 page_idx = 0
             continue
 
@@ -301,6 +333,7 @@ def interactive_pick_result(
 
             if new_a and new_a != "__BACK__":
                 audio_filter = new_a
+                _save_picker_pref("audio_filter", new_a)
                 page_idx = 0
             continue
 
@@ -317,6 +350,7 @@ def interactive_pick_result(
 
             if new_sort and new_sort != "__BACK__":
                 sort_mode = new_sort
+                _save_picker_pref("sort", new_sort)
                 page_idx = 0
             continue
 
