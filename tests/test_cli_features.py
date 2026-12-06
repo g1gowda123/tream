@@ -1146,3 +1146,82 @@ def test_start_prewarm_skips_blind_guess_on_multi_episode_pack(monkeypatch):
         resume_state={"season": 1, "episode": 2},
     )
     assert len(started) == 1
+
+
+def test_subtitle_query_cleaning_and_rest_download(tmp_path, monkeypatch):
+    import gzip
+    from tream.utils import subtitles as subs
+
+    q, s, e = subs.clean_subtitle_query(
+        "[VARYG] Rascal Does Not Dream of Bunny Girl Senpai S01E02 1080p CR WEB-DL DUAL"
+    )
+    assert q == "Rascal Does Not Dream of Bunny Girl Senpai"
+    assert (s, e) == (1, 2)
+
+    raw_ass = b"[Script Info]\nTitle: English\n"
+    gz_ass = gzip.compress(raw_ass)
+
+    class _FakeResp:
+        def __init__(self, status_code, json_data=None, content=b""):
+            self.status_code = status_code
+            self._json = json_data
+            self.content = content
+
+        def json(self):
+            return self._json
+
+    class _FakeClient:
+        def __init__(self, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def get(self, url, **kwargs):
+            if "rest.opensubtitles.org" in url:
+                return _FakeResp(
+                    200,
+                    json_data=[
+                        {
+                            "IDSubtitleFile": "999",
+                            "SubFormat": "ssa",
+                            "SubDownloadsCnt": "500",
+                            "SubDownloadLink": "https://dl.opensubtitles.org/file/999.gz",
+                        }
+                    ],
+                )
+            return _FakeResp(200, content=gz_ass)
+
+    monkeypatch.setattr(subs.httpx, "Client", _FakeClient)
+    monkeypatch.setattr(subs.tempfile, "gettempdir", lambda: str(tmp_path))
+
+    out = subs.fetch_subtitles(
+        "Rascal Does Not Dream of Bunny Girl Senpai S01E02 1080p",
+        config={"subtitles": {"enabled": True, "languages": ["en"]}},
+    )
+    assert out is not None
+    assert out.suffix == ".ass"
+    assert out.read_bytes() == raw_ass
+
+
+def test_find_torrent_subtitle_matches_episode_and_movie():
+    from tream.commands.watch import _find_torrent_subtitle
+
+    files = [
+        {"id": 1, "path": "Show/S01E01.mkv", "length": 1000},
+        {"id": 2, "path": "Show/S01E02.mkv", "length": 1000},
+        {"id": 3, "path": "Show/S01E01.en.srt", "length": 50},
+        {"id": 4, "path": "Show/S01E02.en.ass", "length": 60},
+    ]
+    matched = _find_torrent_subtitle(
+        files,
+        "Show/S01E02.mkv",
+        {"subtitles": {"languages": ["en"]}},
+        season=1,
+        episode=2,
+    )
+    assert matched is not None
+    assert matched["id"] == 4

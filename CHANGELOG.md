@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.10
+- Fixed subtitle fetching in `utils/subtitles.py` using the unauthenticated OpenSubtitles legacy REST endpoint (with gzip decompression and release-tag stripping) instead of the `403` v1 endpoint.
+- Auto-detected and loaded `.srt`/`.ass`/`.ssa`/`.vtt` subtitle files bundled inside torrents.
+- Skipped blind Episode-1 prewarming on multi-episode packs when no resume/forced episode is set.
+
 ## 1.0.9
 - Added `knaben` provider (`api.knaben.org/v1`) to default search sources for multi-tracker coverage and live scraped seeder counts.
 - Removed initial `--cache-pause-initial=yes` delay in MPV (`--cache-pause-initial=no --cache-pause-wait=2`) so the first frame displays immediately.

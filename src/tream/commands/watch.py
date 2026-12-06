@@ -1,6 +1,8 @@
 import asyncio
 from pathlib import Path
+import re
 import sys
+import tempfile
 import threading
 from typing import Any
 import httpx
@@ -38,6 +40,71 @@ ACTION_DONE = "done"
 # Show one flat episode list (instead of season -> episode prompts) when the
 # torrent has this many episodes or fewer across all seasons.
 FLAT_PICKER_LIMIT = 60
+_SUBTITLE_EXTENSIONS = {".srt", ".ass", ".ssa", ".vtt"}
+
+
+def _find_torrent_subtitle(
+    files: list[dict[str, Any]] | None,
+    video_path: str,
+    cfg: dict[str, Any],
+    season: int | None = None,
+    episode: int | None = None,
+) -> dict[str, Any] | None:
+    """Find a subtitle file bundled inside the torrent matching the video/episode."""
+    if not files:
+        return None
+    sub_files = [
+        f
+        for f in files
+        if Path(str(f.get("path") or f.get("Path") or "")).suffix.lower() in _SUBTITLE_EXTENSIONS
+    ]
+    if not sub_files:
+        return None
+
+    v_stem = Path(video_path).stem.lower()
+    langs = [str(l).lower() for l in cfg.get("subtitles", {}).get("languages", ["en"])]
+    ep_tag = f"s{season:02d}e{episode:02d}" if season and episode else ""
+
+    def _score(f: dict[str, Any]) -> tuple[int, int, int]:
+        p = str(f.get("path") or f.get("Path") or "")
+        stem = Path(p).stem.lower()
+        exact_stem = 1 if (v_stem and (stem == v_stem or stem.startswith(v_stem + "."))) else 0
+        ep_match = 1 if (ep_tag and ep_tag in stem) else 0
+        lang_match = 1 if any(re.search(rf"\b{re.escape(l)}(?:g|us)?\b", p.lower()) for l in langs) else 0
+        return (exact_stem, ep_match, lang_match)
+
+    ranked = sorted(sub_files, key=_score, reverse=True)
+    best = ranked[0]
+    best_score = _score(best)
+    # For single-video torrents with one/few subs, allow matching by language or sole subtitle
+    if best_score[0] or best_score[1] or (season is None and len(sub_files) <= 3):
+        return best
+    return None
+
+
+def _download_torrent_subtitle(
+    client: TorrServerClient,
+    infohash: str,
+    sub_entry: dict[str, Any] | None,
+) -> Path | None:
+    """Fetch a small subtitle file bundled in the torrent to a local temp path."""
+    if not sub_entry:
+        return None
+    try:
+        fid = int(sub_entry.get("id", sub_entry.get("Id", 0)))
+        sub_name = Path(str(sub_entry.get("path") or sub_entry.get("Path") or "sub.srt")).name
+        url = client.get_stream_url(infohash, file_id=fid, filename=sub_name)
+        with httpx.Client(timeout=8.0, follow_redirects=True) as http:
+            resp = http.get(url)
+            if resp.status_code != 200 or not resp.content:
+                return None
+        sub_dir = Path(tempfile.gettempdir()) / "tream_subs"
+        sub_dir.mkdir(parents=True, exist_ok=True)
+        out = sub_dir / f"tream_tor_{infohash[:8]}_{fid}_{sub_name}"
+        out.write_bytes(resp.content)
+        return out
+    except Exception:
+        return None
 
 
 def _find_primary_file(files: list[dict[str, Any]]) -> dict[str, Any]:
@@ -306,6 +373,7 @@ def _play_torrent_session(
     verbose: bool,
     once: bool,
     allow_result_loop: bool,
+    files: list[dict[str, Any]] | None = None,
 ) -> str:
     """Load one torrent and play it, returning the post-playback action."""
     client = runtime.client()
@@ -344,6 +412,7 @@ def _play_torrent_session(
                 verbose,
                 once,
                 allow_result_loop,
+                files=files,
             )
 
     return _play_movie_session(
@@ -378,14 +447,19 @@ def _play_movie_session(
 
     primary_file = _find_primary_file(files)
     file_id = int(primary_file.get("id", primary_file.get("Id", 0)))
-    filename = Path(primary_file.get("path") or primary_file.get("Path") or "video.mkv").name
+    video_rel = str(primary_file.get("path") or primary_file.get("Path") or "video.mkv")
+    filename = Path(video_rel).name
     start_pos = resume_seconds
 
     while True:
         stream_url = client.get_stream_url(infohash, file_id=file_id, filename=filename)
         if start_pos <= 0.0 and cfg.get("playback", {}).get("prewarm", True):
             threading.Thread(target=_prewarm_stream, args=(stream_url,), daemon=True).start()
-        sub_file = _fetch_subtitles_safe(title, cfg)
+        sub_file = _download_torrent_subtitle(
+            client, infohash, _find_torrent_subtitle(files, video_rel, cfg)
+        )
+        if sub_file is None:
+            sub_file = _fetch_subtitles_safe(title, cfg)
 
         status("buffering...")
         runner = PlayerRunner(
@@ -433,6 +507,7 @@ def _play_series_session(
     verbose: bool,
     once: bool,
     allow_result_loop: bool,
+    files: list[dict[str, Any]] | None = None,
 ) -> str:
     from tream.commands.history import add_history_entry
 
@@ -473,7 +548,25 @@ def _play_series_session(
             base_stream_url_getter=lambda fid, fn: client.get_stream_url(infohash, file_id=fid, filename=fn),
         )
 
-        sub_file = _fetch_subtitles_safe(selected_ep.title, cfg)
+        sub_file = _download_torrent_subtitle(
+            client,
+            infohash,
+            _find_torrent_subtitle(
+                files,
+                selected_ep.path,
+                cfg,
+                season=selected_ep.season,
+                episode=selected_ep.episode,
+            ),
+        )
+        if sub_file is None:
+            sub_query = title if len(selected_ep.title.split()) < 2 else selected_ep.title
+            sub_file = _fetch_subtitles_safe(
+                sub_query,
+                cfg,
+                season=selected_ep.season,
+                episode=selected_ep.episode,
+            )
 
         status("buffering...")
         runner = PlayerRunner(
@@ -779,14 +872,19 @@ def _prewarm_stream(url: str) -> None:
         pass
 
 
-def _fetch_subtitles_safe(title: str, cfg: dict[str, Any]) -> Path | None:
+def _fetch_subtitles_safe(
+    title: str,
+    cfg: dict[str, Any],
+    season: int | None = None,
+    episode: int | None = None,
+) -> Path | None:
     """Fetch subtitles without ever failing the playback flow."""
     if not cfg.get("subtitles", {}).get("enabled", False):
         return None
     try:
         from tream.utils.subtitles import fetch_subtitles
 
-        return fetch_subtitles(title, config=cfg)
+        return fetch_subtitles(title, config=cfg, season=season, episode=episode)
     except Exception:
         return None
 
