@@ -1042,6 +1042,37 @@ def test_termux_detect_and_launch_android_mpv_with_vlc_fallback(tmp_path, monkey
     assert "org.videolan.vlc/org.videolan.vlc.gui.video.VideoPlayerActivity" in calls[1]
 
 
+def test_audio_sub_extraction_and_picker_metadata_layout():
+    from tream.providers.base import extract_audio_sub
+    from tream.utils.picker import _format_result_detail, _format_result_label
+
+    assert extract_audio_sub("Lord of Mysteries S01E09 1080p WEB-DL DUAL H264") == "DUAL"
+    assert extract_audio_sub("[Judas] Jujutsu Kaisen [Dual-Audio][Multi-Subs]") == "DUAL"
+    assert extract_audio_sub("Solo Leveling S01E01 English Dub 1080p") == "DUB"
+    assert extract_audio_sub("[SubsPlease] Frieren - 28 (1080p)") == "SUB"
+    assert extract_audio_sub("Some Anime - 01", category="Anime - English-translated") == "SUB"
+    assert extract_audio_sub("Some Anime - 01", category="Anime - Raw") == "RAW"
+    assert extract_audio_sub("Yellow Submarine (1968) [1080p]") == ""
+
+    r = SearchResult(
+        title="Lord of Mysteries S01E09 Party REPACK 1080p CR WEB-DL DUAL DDP2 0 H 264-Kitsune",
+        magnet=f"magnet:?xt=urn:btih:{HASH_A}",
+        infohash=HASH_A,
+        size=1_400_000_000,
+        seeders=80,
+        leechers=4,
+        provider="apibay",
+        quality="1080P",
+        category="TV",
+    )
+    label = _format_result_label(r, 1)
+    assert label.startswith(" 1. [1.3 GB | S:80 L:4] [1080P] [DUAL] [apibay] Lord of Mysteries")
+    detail = _format_result_detail(r)
+    assert "H 264-Kitsune" in detail
+    assert "S:80 L:4" in detail
+    assert "DUAL" in detail
+
+
 def test_ui_markup_table_and_progress():
     from tream.utils.ui import ProgressBar, Table, _clip_line, render_markup
 

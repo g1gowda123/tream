@@ -176,5 +176,5 @@ async def search_all(
 
     merged.sort(key=sort_key, reverse=True)
 
-    max_results = int(cfg.get("search", {}).get("max_results", 20) or 20)
+    max_results = int(cfg.get("search", {}).get("max_results", 40) or 40)
     return merged[:max_results]

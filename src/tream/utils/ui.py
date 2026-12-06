@@ -4,10 +4,12 @@ from dataclasses import dataclass
 import os
 import re
 import shutil
+import signal
 import sys
 import textwrap
+import threading
 import time
-from typing import Any, IO, Sequence
+from typing import Any, Callable, IO, Sequence
 
 _MARKUP_RE = re.compile(r"\[(\/?[a-zA-Z0-9_ ]+)\]")
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
@@ -322,7 +324,7 @@ def _clip_line(text: str, max_len: int) -> str:
     return clean[: max_len - 1] + "…"
 
 
-def _read_ui_key() -> str:
+def _read_ui_key(resize_fd: int | None = None) -> str:
     """Read one keypress (including arrow/page keys) on Unix or Windows."""
     if sys.platform == "win32":
         import msvcrt
@@ -352,8 +354,21 @@ def _read_ui_key() -> str:
 
     fd = sys.stdin.fileno()
     old = termios.tcgetattr(fd)
+    watch_fds = [fd] + ([resize_fd] if resize_fd is not None else [])
     try:
         tty.setraw(fd)
+        while True:
+            ready_fds, _, _ = select.select(watch_fds, [], [])
+            if resize_fd is not None and resize_fd in ready_fds:
+                try:
+                    os.read(resize_fd, 64)
+                except OSError:
+                    pass
+                if fd not in ready_fds:
+                    return "RESIZE"
+            if fd in ready_fds:
+                break
+
         raw = os.read(fd, 1)
         if not raw:
             raise EOFError
@@ -395,6 +410,7 @@ def _interactive_menu(
     prompt: str,
     choices: Sequence[Choice | Separator],
     multi: bool = False,
+    detail_getter: Callable[[Any], str] | None = None,
 ) -> Any:
     items = list(choices)
     selectable = [i for i, c in enumerate(items) if not isinstance(c, Separator) and not c.disabled]
@@ -414,16 +430,32 @@ def _interactive_menu(
         else:
             cursor = selectable[max(0, min(len(selectable) - 1, pos + delta))]
 
-    rendered_lines = 0
+    prev_plain_lengths: list[int] = []
+
+    def _erase_previous(cols_now: int) -> None:
+        if not prev_plain_lengths:
+            return
+        rows = sum(max(1, (n + max(1, cols_now) - 1) // max(1, cols_now)) for n in prev_plain_lengths)
+        out.write(f"\x1b[{rows}A\x1b[J")
 
     def _render() -> None:
-        nonlocal rendered_lines
-        if rendered_lines > 0:
-            out.write(f"\x1b[{rendered_lines}A\x1b[J")
-
+        nonlocal prev_plain_lengths
         term_size = shutil.get_terminal_size((100, 24))
-        max_rows = max(5, term_size.lines - 4)
+        _erase_previous(term_size.columns)
+
         max_cols = max(24, term_size.columns - 2)
+
+        detail_lines: list[str] = []
+        if detail_getter is not None:
+            detail_raw = detail_getter(items[cursor].value)
+            if detail_raw:
+                for line in detail_raw.splitlines():
+                    wrapped = textwrap.wrap(line.strip(), width=max_cols) or [""]
+                    detail_lines.extend(wrapped)
+                detail_lines = detail_lines[:4]
+
+        reserved = 4 + (len(detail_lines) + 1 if detail_lines else 0)
+        max_rows = max(5, term_size.lines - reserved)
 
         start = 0
         if len(items) > max_rows:
@@ -432,18 +464,22 @@ def _interactive_menu(
         window = items[start : start + max_rows]
 
         lines: list[str] = []
+        plain_lengths: list[int] = []
+
         hint = " (↑/↓ move, space toggle, a all, enter confirm)" if multi else ""
         header_text = _clip_line(f"{prompt}{hint}", max_cols - 2)
         if color:
             lines.append(f"\x1b[1;32m?\x1b[0m \x1b[1m{header_text}\x1b[0m")
         else:
             lines.append(f"? {header_text}")
+        plain_lengths.append(len(f"? {header_text}"))
 
         for offset, item in enumerate(window):
             idx = start + offset
             if isinstance(item, Separator) or item.disabled:
                 label = _clip_line(item.title, max_cols - 2)
                 lines.append(f"\x1b[2m  {label}\x1b[0m" if color else f"  {label}")
+                plain_lengths.append(len(f"  {label}"))
                 continue
 
             is_cur = idx == cursor
@@ -456,17 +492,55 @@ def _interactive_menu(
                     lines.append(f"> {label}")
             else:
                 lines.append(f"  {label}")
+            plain_lengths.append(len(f"> {label}"))
+
+        if detail_lines:
+            sep = "─" * min(max_cols, 48)
+            lines.append(f"\x1b[2m{sep}\x1b[0m" if color else sep)
+            plain_lengths.append(len(sep))
+            for dline in detail_lines:
+                lines.append(f"\x1b[2m{dline}\x1b[0m" if color else dline)
+                plain_lengths.append(len(dline))
 
         out.write("\n".join(lines) + "\n")
         out.flush()
-        rendered_lines = len(lines)
+        prev_plain_lengths = plain_lengths
+
+    resize_r: int | None = None
+    resize_w: int | None = None
+    old_winch: Any = None
+    can_winch = (
+        sys.platform != "win32"
+        and hasattr(signal, "SIGWINCH")
+        and threading.current_thread() is threading.main_thread()
+    )
+    if can_winch:
+        try:
+            resize_r, resize_w = os.pipe()
+            os.set_blocking(resize_r, False)
+            os.set_blocking(resize_w, False)
+            old_winch = signal.getsignal(signal.SIGWINCH)
+
+            def _on_winch(signum: int, frame: Any) -> None:
+                if resize_w is not None:
+                    try:
+                        os.write(resize_w, b"\x01")
+                    except OSError:
+                        pass
+
+            signal.signal(signal.SIGWINCH, _on_winch)
+        except Exception:
+            resize_r = None
+            resize_w = None
 
     out.write("\x1b[?25l")
     out.flush()
     try:
         while True:
             _render()
-            key = _read_ui_key()
+            key = _read_ui_key(resize_fd=resize_r)
+            if key == "RESIZE":
+                continue
             if key in ("UP", "k"):
                 _move(-1)
             elif key in ("DOWN", "j"):
@@ -496,14 +570,29 @@ def _interactive_menu(
             elif key in ("ESC", "q"):
                 return None
     finally:
-        if rendered_lines > 0:
-            out.write(f"\x1b[{rendered_lines}A\x1b[J")
+        if can_winch and old_winch is not None:
+            try:
+                signal.signal(signal.SIGWINCH, old_winch)
+            except Exception:
+                pass
+        for fd_to_close in (resize_r, resize_w):
+            if fd_to_close is not None:
+                try:
+                    os.close(fd_to_close)
+                except OSError:
+                    pass
+        _erase_previous(shutil.get_terminal_size((100, 24)).columns)
         out.write("\x1b[?25h")
         out.flush()
 
 
-def select(prompt: str, choices: Sequence[Choice | Separator], use_indicator: bool = True) -> Any:
-    return _interactive_menu(prompt, choices, multi=False)
+def select(
+    prompt: str,
+    choices: Sequence[Choice | Separator],
+    use_indicator: bool = True,
+    detail_getter: Callable[[Any], str] | None = None,
+) -> Any:
+    return _interactive_menu(prompt, choices, multi=False, detail_getter=detail_getter)
 
 
 def checkbox(prompt: str, choices: Sequence[Choice | Separator]) -> list[Any] | None:

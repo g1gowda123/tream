@@ -31,6 +31,12 @@ def quality_rank(quality: str) -> int:
     return 0
 
 
+_BATCH_RE = re.compile(
+    r"\b(?:batch|complete)\b|\b\d{1,3}\s*[-~]\s*\d{1,3}\b|\bs\d{1,2}\b(?![eE]\d)",
+    re.IGNORECASE,
+)
+
+
 def throughput_score(result: SearchResult) -> float:
     """Estimate streaming stability from seeder count, swarm congestion, and required bitrate/size."""
     if result.seeders <= 0:
@@ -38,8 +44,11 @@ def throughput_score(result: SearchResult) -> float:
     seeders = float(result.seeders)
     leechers = float(max(0, result.leechers))
     swarm_health = seeders / (seeders + leechers)
+    reliability = min(1.0, seeders / 10.0)
     size_gb = (result.size / (1024**3)) if result.size > 0 else 4.0
-    return math.sqrt(seeders) * swarm_health / math.sqrt(max(size_gb, 0.3))
+    if _BATCH_RE.search(result.title) and size_gb > 2.5:
+        size_gb = max(0.8, size_gb / 4.0)
+    return reliability * (seeders**0.5) * swarm_health / (max(size_gb, 0.7) ** 0.65)
 
 
 def sort_results(results: list[SearchResult], mode: str = "seeders") -> list[SearchResult]:
@@ -63,9 +72,26 @@ def sort_results(results: list[SearchResult], mode: str = "seeders") -> list[Sea
 
 
 def _format_result_label(r: SearchResult, index: int) -> str:
-    """Format single result row with provider tag, title, size, seeders, and resolution."""
-    seeder_info = f"S:{r.seeders} L:{r.leechers}"
-    return f"{index:2d}. [{r.provider}] {r.title} | {r.formatted_size} | {seeder_info} [{r.quality}]"
+    """Format single result row with compact metadata first so key info never clips."""
+    parts = [f"[{r.formatted_size} | S:{r.seeders} L:{r.leechers}]"]
+    if r.quality and r.quality.upper() != "UNKNOWN":
+        parts.append(f"[{r.quality}]")
+    if r.audio_sub:
+        parts.append(f"[{r.audio_sub}]")
+    parts.append(f"[{r.provider}]")
+    parts.append(r.title)
+    return f"{index:2d}. " + " ".join(parts)
+
+
+def _format_result_detail(value: Any) -> str:
+    """Full untruncated title and stats for the currently highlighted SearchResult."""
+    if not isinstance(value, SearchResult):
+        return ""
+    audio_part = f" | {value.audio_sub}" if value.audio_sub else ""
+    return (
+        f"{value.title}\n"
+        f"[{value.provider}] {value.formatted_size} | S:{value.seeders} L:{value.leechers} | {value.quality}{audio_part}"
+    )
 
 
 def print_results_table(query: str, results: list[SearchResult]) -> None:
@@ -77,6 +103,7 @@ def print_results_table(query: str, results: list[SearchResult]) -> None:
         status(f"no results found for \"{query}\"")
         return
 
+    has_audio = any(r.audio_sub for r in results)
     table = Table(
         title=f"tream :: results for \"{query}\"",
         title_style="bold cyan",
@@ -87,20 +114,18 @@ def print_results_table(query: str, results: list[SearchResult]) -> None:
     table.add_column("Title", overflow="fold", max_width=80)
     table.add_column("Provider", style="magenta")
     table.add_column("Quality", style="cyan")
+    if has_audio:
+        table.add_column("Audio", style="yellow")
     table.add_column("Size", justify="right")
     table.add_column("Seeders", justify="right", style="green")
     table.add_column("Leechers", justify="right", style="red")
 
     for i, r in enumerate(results, start=1):
-        table.add_row(
-            str(i),
-            r.title,
-            r.provider,
-            r.quality,
-            r.formatted_size,
-            str(r.seeders),
-            str(r.leechers),
-        )
+        row = [str(i), r.title, r.provider, r.quality]
+        if has_audio:
+            row.append(r.audio_sub or "-")
+        row.extend([r.formatted_size, str(r.seeders), str(r.leechers)])
+        table.add_row(*row)
 
     console.print(table)
     console.print("[dim]Pick one with: tream --pick N \"query\" (or add -d to download)[/dim]")
@@ -137,7 +162,9 @@ def interactive_pick_result(
         key=quality_rank,
         reverse=True,
     )
+    found_audio = [tag for tag in ("DUAL", "DUB", "SUB", "RAW") if any(r.audio_sub == tag for r in results)]
     quality_filter: str | None = None
+    audio_filter: str | None = None
     sort_mode = initial_sort if initial_sort in SORT_MODES else "seeders"
     page_idx = 0
     console = get_console()
@@ -145,13 +172,15 @@ def interactive_pick_result(
     while True:
         ordered = sort_results(results, sort_mode)
 
+        active_list = ordered
         if quality_filter and quality_filter != "ALL":
-            active_list = [r for r in ordered if r.quality.upper() == quality_filter]
-        else:
-            active_list = ordered
+            active_list = [r for r in active_list if r.quality.upper() == quality_filter]
+        if audio_filter and audio_filter != "ALL":
+            active_list = [r for r in active_list if r.audio_sub == audio_filter]
 
         if not active_list:
             quality_filter = "ALL"
+            audio_filter = "ALL"
             active_list = ordered
 
         total_pages = max(1, math.ceil(len(active_list) / page_size))
@@ -164,9 +193,11 @@ def interactive_pick_result(
         console.clear()
         console.print(f"[bold cyan]tream[/bold cyan] :: results for [bold white]\"{query}\"[/bold white]")
         filter_display = quality_filter or "ALL"
+        audio_display = audio_filter or "ALL"
+        audio_status = f" | Audio: [{audio_display}]" if found_audio else ""
         console.print(
             f"[dim]Page {page_idx + 1} of {total_pages} ({len(active_list)} torrents) | "
-            f"Resolution: [{filter_display}] | Sort: [{SORT_MODES[sort_mode]}][/dim]\n"
+            f"Resolution: [{filter_display}]{audio_status} | Sort: [{SORT_MODES[sort_mode]}][/dim]\n"
         )
 
         choices: list[Any] = []
@@ -199,6 +230,14 @@ def interactive_pick_result(
                 )
             )
 
+        if len(found_audio) > 1 or (found_audio and len({r.audio_sub for r in results}) > 1):
+            choices.append(
+                Choice(
+                    title=f"  [Filter Sub/Dub: currently '{audio_display}']",
+                    value="__FILTER_AUDIO__",
+                )
+            )
+
         choices.append(
             Choice(
                 title=f"  [Sort: {SORT_MODES[sort_mode]}]",
@@ -213,6 +252,7 @@ def interactive_pick_result(
                 "Select result to stream:",
                 choices=choices,
                 use_indicator=True,
+                detail_getter=_format_result_detail,
             )
         except (KeyboardInterrupt, EOFError):
             console.clear()
@@ -244,6 +284,23 @@ def interactive_pick_result(
 
             if new_q and new_q != "__BACK__":
                 quality_filter = new_q
+                page_idx = 0
+            continue
+
+        if selection == "__FILTER_AUDIO__":
+            a_choices = [Choice(title="Show All (Sub / Dub / Dual)", value="ALL")]
+            for tag in found_audio:
+                count = sum(1 for r in results if r.audio_sub == tag)
+                a_choices.append(Choice(title=f"{tag} ({count} torrents)", value=tag))
+            a_choices.append(Choice(title="[Back]", value="__BACK__"))
+
+            try:
+                new_a = select("Select Sub / Dub filter:", choices=a_choices)
+            except (KeyboardInterrupt, EOFError):
+                new_a = "__BACK__"
+
+            if new_a and new_a != "__BACK__":
+                audio_filter = new_a
                 page_idx = 0
             continue
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.8
+- Added `SUB`/`DUB`/`DUAL`/`RAW` tag detection (`SearchResult.audio_sub`), visible row badges, a `[Filter Sub/Dub]` picker filter, and an `Audio` column in `--list`.
+- Reordered picker rows so size, seeders, quality, and sub/dub tags appear before the title instead of getting truncated.
+- Added live `SIGWINCH` terminal resize redraw and a wrapped full-title detail footer in interactive menus.
+
 ## 1.0.7
 - Launch **mpv-android** (`is.xyz.mpv/.MPVActivity`) and **VLC for Android** directly via `am start` on Termux instead of opening the browser.
 

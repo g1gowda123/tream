@@ -65,7 +65,7 @@ def get_default_config_content() -> str:
             "responsive_mode = true\n\n"
             "[search]\n"
             'providers = ["yts", "apibay", "nyaa"]\n'
-            "max_results = 20\n"
+            "max_results = 40\n"
             "fuzzy = true\n"
             "min_seeders = 0\n\n"
             "[subtitles]\n"

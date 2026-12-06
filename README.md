@@ -174,7 +174,7 @@ responsive_mode = true
 
 [search]
 providers = ["yts", "apibay", "nyaa"]
-max_results = 20
+max_results = 40
 fuzzy = true
 min_seeders = 0
 
