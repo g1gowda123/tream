@@ -1,6 +1,7 @@
 # Changelog
 
-## 1.0.13
+## 2.0.0
+- Promoted release status to **Beta** (`v2.0.0`) with major CLI, UI, and playback overhaul.
 - Standardized `-h`/`--help`, moved history to `-H`/`--history`, and added `-c`/`--continue`, `-q`/`--quality`, `--sub`, `--dub`, `--anime`, and `--setup` (TorrServer auto-installer).
 - Added `/` live type-to-filter and `1`–`9` quick-pick shortcuts to terminal menus.
 - Deferred TorrServer startup until playback starts, added search spinner and provider-failure notices, and fixed season resume matching, `v2` episode revision parsing, full-season MPV playlists (`--playlist-start`), `"Pick another episode"`, Windows IPC arrows, and visible keybind hints.

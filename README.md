@@ -1,108 +1,73 @@
+<div align="center">
+
 # tream
 
-Stream and download torrents straight from your terminal.
+**A cli to browse and watch movies, series, and anime from your terminal.**
 
-`tream` searches torrent indexers concurrently, lets you pick a release in a keyboard-driven terminal menu, and streams it directly into **MPV** or **VLC** via **TorrServer** — in RAM, with no browser or disk clutter.
+Searches torrent indexers concurrently, streams directly into **MPV** or **VLC** via **TorrServer** in RAM with zero browser or disk clutter, and handles resumable downloads.
 
-## Features
+[![Status: Beta](https://img.shields.io/badge/status-beta-blue.svg)](#)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11+-green.svg)](https://www.python.org/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
 
-- **Concurrent search** across YTS, Apibay, Nyaa, Knaben, 1337x, and Torznab (Jackett / Prowlarr)
-- **Interactive picker** with pagination, resolution filter, and sorting (seeders, stability, size, quality, title)
-- **Series & anime mode (`-s`)** with season/episode grouping, MPV playlists, auto-advance, and per-torrent resume
-- **Terminal playback controls** (`n`/`p`/`q`/`Space`/arrows forwarded to MPV over IPC)
-- **Follow-up session menu** (resume, next episode, pick another result, new search) without restarting TorrServer
-- **Resumable downloads (`-d`)** using `.part` files and HTTP `Range` requests
-- **Scriptable** via `--list`, `--pick`, `--json`, `--magnet`, `--once`, and `--doctor`
+[Usage](#usage) · [Install](#install) · [Dependencies](#dependencies) · [Configuration](#configuration) · [Troubleshooting](#troubleshooting)
+
+</div>
 
 ---
 
-## Installation
+## Features
 
-Requires Python 3.11+, a media player (**MPV** or **VLC**), and **TorrServer**.
-
-### Arch Linux & Arch-based
-```bash
-sudo pacman -S mpv python-pipx
-paru -S torrserver-bin
-pipx install git+https://github.com/g1gowda123/tream.git
-```
-
-### Ubuntu / Debian
-```bash
-sudo apt update && sudo apt install -y mpv pipx curl
-mkdir -p ~/.local/bin
-curl -L -o ~/.local/bin/torrserver https://github.com/YouROK/TorrServer/releases/latest/download/TorrServer-linux-amd64
-chmod +x ~/.local/bin/torrserver
-pipx ensurepath
-pipx install git+https://github.com/g1gowda123/tream.git
-```
-
-### macOS
-```bash
-brew install mpv pipx
-# Apple Silicon (use TorrServer-darwin-amd64 and /usr/local/bin/torrserver on Intel)
-curl -L -o /opt/homebrew/bin/torrserver https://github.com/YouROK/TorrServer/releases/latest/download/TorrServer-darwin-arm64
-chmod +x /opt/homebrew/bin/torrserver
-pipx install git+https://github.com/g1gowda123/tream.git
-```
-
-### Windows (PowerShell)
-```powershell
-winget install VideoLAN.VLC
-# Download TorrServer-windows-amd64.exe from https://github.com/YouROK/TorrServer/releases,
-# rename to torrserver.exe, and place it on your PATH.
-pipx install git+https://github.com/g1gowda123/tream.git
-```
-
-### Android (Termux)
-Install **mpv-android** or **VLC** for playback, then in Termux:
-```bash
-pkg update && pkg upgrade -y
-pkg install -y python git curl
-curl -L -o "$PREFIX/bin/torrserver" https://github.com/YouROK/TorrServer/releases/latest/download/TorrServer-android-arm64
-chmod +x "$PREFIX/bin/torrserver"
-pip install git+https://github.com/g1gowda123/tream.git
-```
-*(Use `TorrServer-android-arm7` on 32-bit ARM devices.)*
-
-### From source
-```bash
-git clone https://github.com/g1gowda123/tream.git
-cd tream
-pipx install .
-```
-
-Verify your setup:
-```bash
-tream --doctor
-tream --doctor --network
-```
+- **Fast terminal menus** — zero TUI bloat; navigate with arrows/`j`/`k`, live filter with `/`, and quick-pick with `1`–`9`
+- **Multi-source concurrent search** — queries YTS, Apibay, Nyaa, Knaben, 1337x, and Torznab (Jackett / Prowlarr) with mirror fallbacks
+- **Series & anime mode (`-s` / `--anime`)** — season/episode grouping, full-season MPV playlists (`n`/`p` navigation), auto-advance, and resume tracking
+- **Subtitles out of the box** — auto-loads `.srt`/`.ass`/`.ssa`/`.vtt` bundled in torrents or fetches from OpenSubtitles REST without an API key
+- **Live playback controls** — control MPV straight from the terminal (`n`, `p`, `Space`, arrows, `q`) over IPC
+- **Resumable downloads (`-d`)** — multi-file selection with `.part` resume via HTTP `Range`
+- **One-command TorrServer setup (`--setup`)** and built-in diagnostics (`--doctor`)
 
 ---
 
 ## Usage
 
-```bash
-tream "blade runner"                 # search and stream interactively
-tream                                # prompt for query
-tream -s "jujutsu kaisen"            # series mode (episode picker + playlist)
-tream -s "severance" --season 2 --episode 3
-tream -d "ubuntu 24.04" ./isos       # download to folder (resumable .part files)
-tream -h                             # watch history and resume
-tream --magnet "magnet:?xt=urn:btih:..."
-tream -U                             # self-update
+```sh
+tream "blade runner"                   # interactive search and stream
+tream                                  # prompt for a search query
+tream -s "breaking bad"                # series mode (episode picker + playlist)
+tream --anime "frieren" --sub -q 1080p # anime shortcut (-s + nyaa + filters)
+tream -c                               # continue the most recently watched item
+tream -H                               # open watch history (-H --clear to wipe)
+tream -d "ubuntu 24.04" ./isos         # download to a folder (resumable .part)
+tream --magnet "magnet:?xt=urn:btih:…" # stream a magnet URI or infohash directly
+tream --setup                          # download TorrServer for your OS/arch
+tream -U                               # self-update tream
 ```
 
-### Scripting / Non-interactive
+### Non-interactive / Scripting
 
-```bash
+```sh
 tream --list "dune" -P yts --min-seeders 10
-tream --pick 1 "big buck bunny"
-tream -d --pick 2 "ubuntu" -o ~/Downloads -a
+tream --pick 1 -q 1080p "big buck bunny"
+tream -s --season 2 --episode 3 "severance"
+tream -d --pick 1 "ubuntu" -o ~/Downloads -a
 tream --json "blade runner" | jq '.[0].magnet'
 ```
 
-### Playback keys (in terminal)
+### Keybinds
+
+**In menus:**
+
+| Key | Action |
+| --- | --- |
+| `↑` / `↓` or `j` / `k` | Move selection |
+| `/` | Live type-to-filter (`Backspace` edit, `Esc` clear) |
+| `1`–`9` | Quick-pick item #1–9 on screen |
+| `PgUp` / `PgDn` | Jump 10 items |
+| `Space` / `a` | Toggle / select all (file download list) |
+| `Enter` | Confirm |
+| `q` / `Esc` | Cancel / back |
+
+**During MPV playback (in terminal):**
 
 | Key | Action |
 | --- | --- |
@@ -112,9 +77,7 @@ tream --json "blade runner" | jq '.[0].magnet'
 | `↑` / `↓` | Seek ±60s |
 | `q` | Quit playback (opens follow-up menu) |
 
----
-
-## Options
+### Flags
 
 | Flag | Description |
 | --- | --- |
@@ -123,7 +86,7 @@ tream --json "blade runner" | jq '.[0].magnet'
 | `-q`, `--quality VAL` | Prefer quality (e.g. `1080p`, `720p`, `4k`, `best`) |
 | `--sub` / `--dub` | Prefer `SUB`/`DUAL` or `DUB`/`DUAL` releases |
 | `-d`, `--download` | Download files instead of streaming |
-| `-o`, `--output DIR` | Download destination directory (with `-d`) |
+| `-o`, `--output DIR` | Download destination folder (with `-d`) |
 | `-a`, `--all-files` | Download all files without prompting (with `-d`) |
 | `--overwrite` | Re-download existing files (with `-d`) |
 | `-H`, `--history` | Open watch history (`--clear` to wipe, `--json` to export) |
@@ -132,18 +95,85 @@ tream --json "blade runner" | jq '.[0].magnet'
 | `--pick N` | Select the Nth ranked result (1-based) |
 | `--once` | Exit after playback instead of showing the follow-up menu |
 | `--magnet URI` | Stream or download a magnet URI / infohash directly |
-| `--season N`, `--episode N` | Jump straight to a season/episode (with `-s`) |
+| `--season N`, `--episode N` | Jump directly to a season/episode (with `-s`) |
 | `-P`, `--provider NAME` | Restrict providers (repeatable or comma-separated) |
 | `--min-seeders N` | Minimum seeder filter |
 | `-b`, `--buffer SIZE` | Memory buffer size (e.g. `256M`, `512M`, `1G`) |
 | `-p`, `--player NAME` | Override player (`mpv` or `vlc`) |
-| `--json` | JSON output for search or history |
-| `--setup` | Automatically download the TorrServer binary for your OS/arch |
-| `--doctor` | Run environment checks (`--network` also probes providers) |
+| `--json` | Output search results or history as JSON |
+| `--setup` | Automatically download TorrServer for your OS/arch |
+| `--doctor` | Run environment diagnostics (`--network` tests providers) |
 | `-U`, `--update` | Update `tream` |
 | `-v`, `--verbose` | Write debug logs to the cache directory |
-| `-h`, `--help` | Show help message and exit |
+| `-h`, `--help` | Show help and exit |
 | `-V`, `--version` | Show version |
+
+---
+
+## Install
+
+`tream` runs on **Linux**, **macOS**, **Windows**, and **Android (Termux)**. After installing `tream`, run `tream --setup` (or answer yes when prompted) to fetch **TorrServer** automatically.
+
+### Arch Linux & Arch-based
+
+```sh
+sudo pacman -S mpv python-pipx
+paru -S torrserver-bin   # optional; or run `tream --setup` after installing
+pipx install git+https://github.com/g1gowda123/tream.git
+```
+
+### Ubuntu / Debian
+
+```sh
+sudo apt update && sudo apt install -y mpv pipx
+pipx ensurepath
+pipx install git+https://github.com/g1gowda123/tream.git
+tream --setup
+```
+
+### macOS
+
+```sh
+brew install mpv pipx
+pipx install git+https://github.com/g1gowda123/tream.git
+tream --setup
+```
+
+### Windows (PowerShell)
+
+```powershell
+winget install VideoLAN.VLC   # or install mpv and add it to PATH
+pipx install git+https://github.com/g1gowda123/tream.git
+tream --setup
+```
+
+### Android (Termux)
+
+Install **mpv-android** or **VLC** on Android, then in Termux:
+
+```sh
+pkg update && pkg upgrade -y
+pkg install -y python git
+pip install git+https://github.com/g1gowda123/tream.git
+tream --setup
+```
+
+### From Source
+
+```sh
+git clone https://github.com/g1gowda123/tream.git
+cd tream
+pipx install .
+tream --setup
+```
+
+---
+
+## Dependencies
+
+- **Python** `>= 3.11` (`httpx`, `platformdirs`, `tomli-w`)
+- **Player**: `mpv` (recommended, full IPC + keybind + subtitle support) or `vlc` (or `mpv-android` / `VLC` on Termux)
+- **TorrServer**: installed via `tream --setup`, `torrserver-bin` (AUR), or placed on `PATH`
 
 ---
 
@@ -154,7 +184,7 @@ Config path:
 - **macOS**: `~/Library/Application Support/tream/config.toml`
 - **Windows**: `%APPDATA%\tream\config.toml`
 
-```bash
+```sh
 tream config show
 tream config get playback.buffer
 tream config set playback.buffer 512M
@@ -164,6 +194,7 @@ tream config validate
 ```
 
 Default `config.toml`:
+
 ```toml
 [general]
 player = "mpv"
@@ -201,18 +232,25 @@ Environment overrides: `TREAM_BUFFER`, `TREAM_PLAYER`, `TREAM_PORT`, `TREAM_TORR
 
 ---
 
-## Troubleshooting
+## Updating & Uninstalling
 
-- **Missing binary or player**: run `tream --doctor` to see what's missing and where `tream` looked.
-- **Port 8090 in use**: `tream config set general.torrserver_port 8095` (or `export TREAM_PORT=8095`).
-- **Metadata timeout / slow stream**: pick a well-seeded release (`--min-seeders 10`) or sort by **Most stable** in the picker.
+```sh
+tream -U                   # upgrade tream
+pipx uninstall tream       # uninstall tream (remove ~/.config/tream and ~/.local/share/tream if desired)
+```
 
 ---
 
-## Contributing
+## Troubleshooting
+
+- **Missing binary or player**: run `tream --doctor` (or `tream --setup` to fetch TorrServer).
+- **Port 8090 in use**: `tream config set general.torrserver_port 8095` (or `export TREAM_PORT=8095`).
+- **Slow stream / buffering**: choose **Most stable** sort in the picker or pass `--min-seeders 10`.
+- **Provider check**: run `tream --doctor --network`.
+
+---
+
+## Contributing & License
 
 Contributions and new indexers are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
-
-## License
-
-[MIT](LICENSE)
+Licensed under the [MIT License](LICENSE).

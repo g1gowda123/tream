@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tream"
-version = "1.0.13"
+version = "2.0.0"
 description = "Fast, frictionless torrent streaming and download CLI tool"
 readme = "README.md"
 authors = [{ name = "g1gowda123" }]
@@ -12,6 +12,7 @@ license = { text = "MIT" }
 requires-python = ">=3.11"
 keywords = ["torrent", "streaming", "cli", "mpv", "torrserver", "magnet"]
 classifiers = [
+    "Development Status :: 4 - Beta",
     "Environment :: Console",
     "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
