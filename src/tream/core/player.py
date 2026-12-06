@@ -416,7 +416,7 @@ class PlayerRunner:
             "--ytdl=no",
             "--cache=yes",
             "--cache-pause-initial=no",
-            "--cache-pause-wait=2",
+            "--cache-pause-wait=6",
             f"--demuxer-max-bytes={self.buffer_bytes}",
             f"--demuxer-max-back-bytes={self.buffer_bytes}",
             f"--input-ipc-server={ipc_target}",

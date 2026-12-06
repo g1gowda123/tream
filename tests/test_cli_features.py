@@ -868,7 +868,7 @@ def test_mpv_does_not_set_giant_stream_buffer_size(monkeypatch):
 
     assert any(arg.startswith("--demuxer-max-bytes=") for arg in captured_cmd)
     assert "--cache-pause-initial=no" in captured_cmd
-    assert "--cache-pause-wait=2" in captured_cmd
+    assert "--cache-pause-wait=6" in captured_cmd
     assert not any(arg.startswith("--stream-buffer-size=") for arg in captured_cmd)
 
 
@@ -1556,3 +1556,45 @@ def test_async_mpv_sub_add_and_watch_runtime_prestart(monkeypatch, tmp_path):
 
     time.sleep(0.05)
     assert rt._started is True
+
+
+def test_throughput_score_prefers_lower_bitrate_and_handles_season_batches():
+    from tream.providers.base import SearchResult
+    from tream.utils.picker import sort_results
+
+    bloated = SearchResult(
+        title="Show S03E01 1080p CR WEB-DL DUAL",
+        magnet=f"magnet:?xt=urn:btih:{HASH_A}",
+        infohash=HASH_A,
+        size=int(3.8 * 1024**3),
+        seeders=37,
+        leechers=4,
+        provider="knaben",
+        quality="1080P",
+        category="Anime",
+    )
+    compact = SearchResult(
+        title="Show S03E01 1080p AMZN WEB-DL",
+        magnet=f"magnet:?xt=urn:btih:{HASH_B}",
+        infohash=HASH_B,
+        size=int(0.75 * 1024**3),
+        seeders=15,
+        leechers=0,
+        provider="nyaa",
+        quality="1080P",
+        category="Anime",
+    )
+    season_pack = SearchResult(
+        title="Show (Season 1) 1080p Batch 01-12",
+        magnet=f"magnet:?xt=urn:btih:{HASH_A}",
+        infohash=HASH_A,
+        size=int(6.0 * 1024**3),
+        seeders=80,
+        leechers=5,
+        provider="knaben",
+        quality="1080P",
+        category="Anime",
+    )
+    ordered = sort_results([bloated, compact, season_pack], "stable")
+    assert ordered[0] is season_pack
+    assert ordered.index(compact) < ordered.index(bloated)

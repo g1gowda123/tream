@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.1.0
+- Replaced `Most stable` (`throughput_score`) with a bitrate-margin and saturating-swarm stability model (parsing season/episode ranges on batch packs, saturating diminishing seeder returns, weighting leecher contention, and penalizing oversized single episodes linearly).
+- Increased MPV underrun buffer recovery (`--cache-pause-wait=6`) so borderline swarms buffer cleanly instead of micro-stuttering every 2–4 seconds.
+
 ## 2.0.2
 - Eliminated subtitle blocking at startup: OpenSubtitles REST now fetches asynchronously in the background after MPV launches and hot-loads via IPC (`sub-add`), preserving embedded subtitle tracks.
 - Warmed TorrServer silently in a background thread once search results arrive (so zero startup time is wasted on empty searches while DHT initializes during torrent selection), and expanded default trackers.

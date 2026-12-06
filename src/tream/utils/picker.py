@@ -31,24 +31,45 @@ def quality_rank(quality: str) -> int:
     return 0
 
 
+_SEASON_RANGE_RE = re.compile(r"\bs(\d{1,2})\s*[-~]\s*s?(\d{1,2})\b", re.IGNORECASE)
+_BATCH_RANGE_RE = re.compile(r"\b(\d{1,3})\s*[-~]\s*(\d{1,3})\b")
 _BATCH_RE = re.compile(
-    r"\b(?:batch|complete)\b|\b\d{1,3}\s*[-~]\s*\d{1,3}\b|\bs\d{1,2}\b(?![eE]\d)",
+    r"\b(?:batch|complete|season\s*\d+)\b|\bs\d{1,2}\b(?![eE]\d)",
     re.IGNORECASE,
 )
 
 
+def _effective_file_size_gb(result: SearchResult) -> float:
+    """Estimate per-episode/file size in GB, accounting for batch/multi-season packs."""
+    size_gb = (result.size / (1024**3)) if result.size > 0 else 1.5
+    m_seasons = _SEASON_RANGE_RE.search(result.title)
+    if m_seasons:
+        n_seasons = max(1, min(20, int(m_seasons.group(2)) - int(m_seasons.group(1)) + 1))
+        return max(0.35, size_gb / (n_seasons * 10.0))
+
+    m_eps = _BATCH_RANGE_RE.search(result.title)
+    if m_eps and size_gb > 2.0:
+        n_eps = int(m_eps.group(2)) - int(m_eps.group(1)) + 1
+        if 2 <= n_eps <= 200:
+            return max(0.35, size_gb / float(n_eps))
+
+    if _BATCH_RE.search(result.title) and size_gb > 2.2:
+        return max(0.35, size_gb / 10.0)
+    return max(0.35, size_gb)
+
+
 def throughput_score(result: SearchResult) -> float:
-    """Estimate streaming stability from seeder count, swarm congestion, and required bitrate/size."""
+    """Estimate playback stability via swarm bandwidth margin vs. per-file bitrate."""
     if result.seeders <= 0:
         return -1.0
     seeders = float(result.seeders)
     leechers = float(max(0, result.leechers))
-    swarm_health = seeders / (seeders + leechers)
-    reliability = min(1.0, seeders / 10.0)
-    size_gb = (result.size / (1024**3)) if result.size > 0 else 4.0
-    if _BATCH_RE.search(result.title) and size_gb > 2.5:
-        size_gb = max(0.8, size_gb / 4.0)
-    return reliability * (seeders**0.5) * swarm_health / (max(size_gb, 0.7) ** 0.65)
+    contention = seeders / (seeders + 0.6 * leechers)
+    reliability = min(1.0, seeders / 8.0)
+    eff_seeders = seeders * contention
+    est_throughput = reliability * math.log1p(0.25 * eff_seeders) * (min(eff_seeders, 30.0) ** 0.35)
+    margin = est_throughput / _effective_file_size_gb(result)
+    return margin / (1.0 + 0.35 * margin)
 
 
 def sort_results(results: list[SearchResult], mode: str = "seeders") -> list[SearchResult]:
